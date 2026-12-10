@@ -29,7 +29,15 @@ jobs:
         run: python -m ruff check sampoptim tests
 
       - name: Юнит-тесты
-        run: python -m pytest -m "not slow" -q
+        shell: bash
+        run: python -m pytest -m "not slow" -q 2>&1 | tee "pytest-${{ matrix.os }}.log"
+
+      - name: Лог тестов (артефакт при падении)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-log-${{ matrix.os }}
+          path: pytest-*.log
 
   live:
     # Интеграционные тесты: реальный GitHub (codeload/api).
