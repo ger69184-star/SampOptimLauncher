@@ -75,7 +75,7 @@ jobs:
           python-version: "3.11"
 
       - name: Зависимости
-        run: python -m pip install pytest
+        run: python -m pip install pytest pillow
 
       - name: Медленные тесты (скачивание с GitHub)
         run: python -m pytest -m slow -q

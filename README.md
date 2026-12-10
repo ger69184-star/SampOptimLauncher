@@ -148,7 +148,7 @@ Andreas — всё регулируется прямо в меню лаунче�
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install pytest ruff
+pip install pytest ruff pillow   # pillow — для записей экрана/иконки
 ruff check sampoptim tests --select F,E9   # линт
 pytest -m "not slow" -q                    # юнит-тесты (Linux/Windows)
 pytest -m slow -q                          # интеграция: реальный GitHub
