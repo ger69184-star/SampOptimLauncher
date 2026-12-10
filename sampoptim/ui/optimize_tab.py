@@ -108,6 +108,31 @@ class OptimizeTab:
                         variable=self.fps_overlay_var).pack(
             anchor="w", padx=10, pady=2)
 
+        # Низкая задержка: vsync-off при капе (патч движка).
+        self.low_latency_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(perf, text="Низкая задержка (vsync выкл. при капе)",
+                        variable=self.low_latency_var).pack(
+            anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(
+            perf,
+            text="Кадр не ждёт вертикальную синхронизацию — отклик "
+                 "«рука → экран» короче (при включённом лимите FPS)",
+            style="Dim.TLabel", wraplength=330,
+        ).pack(anchor="w", padx=24)
+
+        # Максимум CPU: приоритет, P-ядра, схема питания.
+        self.cpu_boost_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(perf, text="🚀 Максимум CPU при запуске игры",
+                        variable=self.cpu_boost_var).pack(
+            anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(
+            perf,
+            text="Приоритет HIGH, привязка к производительным ядрам "
+                 "(гибридные CPU) и схема питания; при выходе из игры "
+                 "всё возвращается как было",
+            style="Dim.TLabel", wraplength=330,
+        ).pack(anchor="w", padx=24)
+
         # -- Правая колонка: красота --------------------------------------
         beauty = ttk.Labelframe(body, text="Красота")
         beauty.pack(side="left", fill="both", expand=True, padx=(6, 0))
@@ -192,6 +217,8 @@ class OptimizeTab:
             self.color_var.set(opt.color_filter)
             self.stable_input_var.set(bool(opt.stable_input))
             self.fps_overlay_var.set(bool(opt.fps_overlay))
+            self.low_latency_var.set(bool(opt.low_latency))
+            self.cpu_boost_var.set(bool(opt.cpu_boost))
             self.fps_var.set(FPS_TITLES.get(int(opt.fps_limit), "60"))
             idx = self._preset_index(opt.preset)
             self.preset_var.set(PRESET_TITLES[idx][1])
@@ -208,6 +235,8 @@ class OptimizeTab:
         opt.color_filter = self.color_var.get()
         opt.stable_input = bool(self.stable_input_var.get())
         opt.fps_overlay = bool(self.fps_overlay_var.get())
+        opt.low_latency = bool(self.low_latency_var.get())
+        opt.cpu_boost = bool(self.cpu_boost_var.get())
         fps_text = self.fps_var.get()
         for value, title in FPS_TITLES.items():
             if title == fps_text:

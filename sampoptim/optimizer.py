@@ -93,6 +93,7 @@ def write_optimizer_config(game_dir: Path, settings: OptimizeSettings) -> Path:
         "fps_limit": settings.fps_limit,
         "stable_input": bool(settings.stable_input),
         "fps_overlay": bool(settings.fps_overlay),
+        "low_latency": bool(settings.low_latency),
     }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

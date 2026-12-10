@@ -112,3 +112,60 @@ class TestPriorityAndMemory:
     def test_memory_positive(self):
         mb = game.current_memory_mb()
         assert mb >= 0
+
+
+class TestCpuBoost:
+    """CPU-буст: на POSIX всё безопасно не делается."""
+
+    def test_boost_posix_noop(self):
+        report = game.boost_game_process(1234)
+        assert report == {"priority": False, "cores": ""}
+        report = game.boost_running_game(timeout=0.05)
+        assert report["priority"] is False and report["pid"] == 0
+
+    def test_power_plan_posix_noop(self):
+        assert game.switch_to_performance_power_plan() is None
+        game.restore_power_plan()  # не падает
+
+    def test_perf_mask_posix_none(self):
+        assert game._performance_cpu_mask() is None
+
+    def test_pids_for_names_posix_empty(self):
+        assert game._pids_for_names({"gta_sa.exe"}) == []
+
+
+class TestWatcherAppearedCallback:
+    def test_on_game_appeared_fires_before_exit(self, monkeypatch):
+        states = iter([False, True, True, False])
+        monkeypatch.setattr(game, "is_game_running",
+                            lambda process_names=None: next(states, False))
+        appeared, exited = [], []
+        watcher = game.GameWatcher(
+            lambda: exited.append(1), interval=0.01, appear_timeout=1.0,
+            on_game_appeared=lambda: appeared.append(1))
+        watcher.start()
+        deadline = time.time() + 3
+        while not exited and time.time() < deadline:
+            time.sleep(0.02)
+        watcher.stop()
+        assert appeared == [1]
+        assert exited == [1]
+
+    def test_on_game_appeared_exception_does_not_break(self, monkeypatch):
+        states = iter([True, False])
+        monkeypatch.setattr(game, "is_game_running",
+                            lambda process_names=None: next(states, False))
+        exited = []
+
+        def boom():
+            raise RuntimeError("намеренно")
+
+        watcher = game.GameWatcher(
+            lambda: exited.append(1), interval=0.01, appear_timeout=1.0,
+            on_game_appeared=boom)
+        watcher.start()
+        deadline = time.time() + 3
+        while not exited and time.time() < deadline:
+            time.sleep(0.02)
+        watcher.stop()
+        assert exited == [1]  # падение буста не ломает наблюдатель

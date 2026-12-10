@@ -125,3 +125,27 @@ def test_response_settings_roundtrip(store):
     again = store.reload()
     assert again.optimize.stable_input is False
     assert again.optimize.fps_overlay is True
+
+
+def test_latency_cpu_and_recording_settings_roundtrip(store):
+    s = store.reload()
+    s.optimize.low_latency = False
+    s.optimize.cpu_boost = False
+    s.rec_fps = 60
+    s.rec_quality = 70
+    store.save(s)
+    again = store.reload()
+    assert again.optimize.low_latency is False
+    assert again.optimize.cpu_boost is False
+    assert again.rec_fps == 60
+    assert again.rec_quality == 70
+
+
+def test_recording_settings_validation(store):
+    s = store.reload()
+    s.rec_fps = 999
+    s.rec_quality = 500
+    store.save(s)
+    again = store.reload()
+    assert again.rec_fps == 30       # недопустимое → по умолчанию
+    assert again.rec_quality == 95   # зажато в 50..95

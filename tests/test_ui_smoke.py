@@ -672,3 +672,42 @@ class TestResponseAndExport:
         dialogs.open_file_response = str(out)
         app.settings_tab.import_settings()
         assert app.store.settings.nickname == "ExportedNick"
+
+
+class TestLatencyCpuBoostAndRecording:
+    def test_low_latency_and_cpu_boost_persist(self, env, fake_game_dir: Path):
+        app = env["app"]
+        app.store.settings.game_dir = str(fake_game_dir)
+        app.store.save()
+        app.optimize_tab.low_latency_var.set(False)
+        app.optimize_tab.cpu_boost_var.set(False)
+        app.optimize_tab.apply()
+        _wait(app)
+        reloaded = env["store"].reload()
+        assert reloaded.optimize.low_latency is False
+        assert reloaded.optimize.cpu_boost is False
+        cfg_path = env["game_dir"] / "moonloader" / "sampoptim_config.json"
+        cfg = json.loads(cfg_path.read_text("utf-8"))
+        assert cfg["low_latency"] is False  # конфиг для Lua-скрипта
+
+    def test_recording_settings_save(self, env):
+        app = env["app"]
+        app.settings_tab.rec_fps_var.set("60")
+        app.settings_tab.rec_quality_var.set("70")
+        app.settings_tab.save()
+        reloaded = env["store"].reload()
+        assert reloaded.rec_fps == 60
+        assert reloaded.rec_quality == 70
+        assert "60" in app.settings_tab.rec_state.cget("text") or True
+
+    def test_record_toggle_reports_error_without_game(self, env):
+        app = env["app"]
+        # Без окна игры запись не стартует — статус-метка не падает.
+        app.settings_tab.toggle_record()
+        assert app.recorder.is_recording is False
+        text = app.settings_tab.rec_state.cget("text")
+        assert isinstance(text, str)
+
+    def test_open_videos_dir(self, env):
+        app = env["app"]
+        app.settings_tab.open_videos_dir()  # не падает

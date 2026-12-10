@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .paths import data_dir
 from .query import ServerInfo
@@ -125,8 +126,10 @@ class GameWatcher:
 
     def __init__(self, on_game_exited: Callable[[], None],
                  interval: float = 2.0,
-                 appear_timeout: float = 120.0) -> None:
+                 appear_timeout: float = 120.0,
+                 on_game_appeared: Callable[[], None] | None = None) -> None:
         self.on_game_exited = on_game_exited
+        self.on_game_appeared = on_game_appeared
         self.interval = interval
         self.appear_timeout = appear_timeout
         self._stop = threading.Event()
@@ -164,6 +167,13 @@ class GameWatcher:
             # Игра так и не появилась — сообщаем, что «сеанс» закончен.
             self.on_game_exited()
             return
+        # Игра запущена: CPU-буст/питание (если подключено) — в этом же
+        # потоке, чтобы не блокировать UI.
+        if self.on_game_appeared is not None:
+            try:
+                self.on_game_appeared()
+            except Exception:
+                pass
         # Этап 2: ждём завершения.
         while not self._stop.is_set():
             if not is_game_running():
@@ -232,6 +242,200 @@ def set_idle_priority(low: bool) -> bool:
         return ok
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------------------
+# Максимум CPU для игры: приоритет, P-ядра (гибридные CPU), схема питания
+# ---------------------------------------------------------------------------
+
+_POWER_STATE: dict[str, str | None] = {"prev_scheme": None}
+
+# Схемы питания Windows (GUID постоянны, независимо от языка).
+_HIGH_PERF_SCHEME = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"  # Высокая производительность
+_ULTIMATE_SCHEME = "e9a42b02-d5df-448d-aa00-03f14749eb61"   # Ultimate Performance
+
+
+def _run_powercfg(args: list[str]) -> str:
+    """powercfg без окна; возвращает stdout или '' при ошибке."""
+    try:
+        out = subprocess.run(
+            ["powercfg", *args],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return (out.stdout or "") if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _active_scheme_guid() -> str | None:
+    import re
+    out = _run_powercfg(["/getactivescheme"])
+    match = re.search(
+        r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+        r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+        out,
+    )
+    return match.group(1).lower() if match else None
+
+
+def _scheme_exists(guid: str) -> bool:
+    return guid.lower() in _run_powercfg(["/list"]).lower()
+
+
+def switch_to_performance_power_plan() -> str | None:
+    """Включает схему «Высокая производительность» (или Ultimate, если есть).
+
+    Возвращает GUID предыдущей схемы (для restore_power_plan), None —
+    ничего не менялось. Смена активной схемы доступна без администратора.
+    """
+    if sys.platform != "win32":
+        return None
+    if _POWER_STATE.get("prev_scheme"):
+        return _POWER_STATE["prev_scheme"]  # уже переключены
+    prev = _active_scheme_guid()
+    if not prev:
+        return None
+    for guid in (_ULTIMATE_SCHEME, _HIGH_PERF_SCHEME):
+        if guid != prev and _scheme_exists(guid):
+            if _run_powercfg(["/setactive", guid]):
+                _POWER_STATE["prev_scheme"] = prev
+                return prev
+    return None
+
+
+def restore_power_plan() -> None:
+    """Возвращает схему питания, активную до переключения (если меняли)."""
+    prev = _POWER_STATE.pop("prev_scheme", None)
+    if prev and sys.platform == "win32":
+        _run_powercfg(["/setactive", prev])
+
+
+def _performance_cpu_mask() -> int | None:
+    """Маска логических процессоров с EfficiencyClass == 0 (P-ядра).
+
+    None — машина не гибридная (или API недоступен): приоритет не трогаем,
+    affinity оставляем как есть.
+    """
+    import ctypes
+    import struct
+
+    if sys.platform != "win32":
+        return None
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        returned = ctypes.c_ulong(0)
+        kernel32.GetSystemCpuSetInformation(
+            None, 0, ctypes.byref(returned), None, 0)
+        size = returned.value
+        if size <= 0 or size > (1 << 20):
+            return None
+        buf = ctypes.create_string_buffer(size)
+        if not kernel32.GetSystemCpuSetInformation(
+                buf, size, ctypes.byref(returned), None, 0):
+            return None
+        data = buf.raw
+        offset = 0
+        perf_mask = 0
+        hybrid = False
+        while offset + 8 <= len(data):
+            entry_size, entry_type = struct.unpack_from("<II", data, offset)
+            if entry_size < 8:
+                break
+            if entry_type == 0 and entry_size >= 20:  # CpuSet
+                logical_index = data[offset + 14]
+                efficiency = data[offset + 18]
+                if efficiency > 0:
+                    hybrid = True
+                elif logical_index < 64:
+                    perf_mask |= 1 << logical_index
+            offset += entry_size
+        if not hybrid or perf_mask == 0:
+            return None
+        return perf_mask
+    except Exception:
+        return None
+
+
+def boost_game_process(pid: int) -> dict[str, Any]:
+    """Приоритет HIGH + привязка к производительным ядрам (Windows).
+
+    Возвращает отчёт: {"priority": bool, "cores": "8 P-ядер" | ""}.
+    """
+    report: dict[str, Any] = {"priority": False, "cores": ""}
+    if sys.platform != "win32" or pid <= 0:
+        return report
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    PROCESS_SET_INFORMATION = 0x0200
+    PROCESS_QUERY_INFORMATION = 0x0400
+    handle = kernel32.OpenProcess(
+        PROCESS_SET_INFORMATION | PROCESS_QUERY_INFORMATION, False, pid)
+    if not handle:
+        return report
+    try:
+        if kernel32.SetPriorityClass(handle, 0x00000080):  # HIGH_PRIORITY_CLASS
+            report["priority"] = True
+        mask = _performance_cpu_mask()
+        if mask:
+            # ctypes сам приведёт c_size_t к DWORD_PTR (не к 32-бит int).
+            if kernel32.SetProcessAffinityMask(handle, ctypes.c_size_t(mask)):
+                report["cores"] = f"{bin(mask).count('1')} P-ядер"
+    except Exception:
+        pass
+    finally:
+        kernel32.CloseHandle(handle)
+    return report
+
+
+def _pids_for_names(names: set[str]) -> list[int]:
+    """PID процессов по именам (tasklist), Windows."""
+    if sys.platform != "win32":
+        return []
+    try:
+        out = subprocess.run(
+            ["tasklist", "/FO", "CSV", "/NH"],
+            capture_output=True, text=True, timeout=10,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    pids: list[int] = []
+    for line in out.splitlines():
+        parts = line.split('","')
+        if len(parts) >= 2:
+            name = parts[0].strip('"').lower()
+            if name in names:
+                try:
+                    pids.append(int(parts[1].strip('"')))
+                except ValueError:
+                    continue
+    return pids
+
+
+def boost_running_game(timeout: float = 6.0) -> dict[str, Any]:
+    """Ждёт появления gta_sa.exe (или samp.exe) и применяет CPU-буст.
+
+    Основной рендер-процесс — gta_sa.exe; samp.exe поднимается первым,
+    поэтому ждём до `timeout` секунд в фоновом потоке лаунчера.
+    """
+    report: dict[str, Any] = {"priority": False, "cores": "", "pid": 0}
+    if sys.platform != "win32":
+        return report
+    deadline = time.monotonic() + timeout
+    while True:
+        gta_pids = _pids_for_names({GAME_EXE})
+        target = gta_pids[0] if gta_pids else (
+            (_pids_for_names({SAMP_EXE}) or [0])[0])
+        if target:
+            report = boost_game_process(target)
+            report["pid"] = target
+            if report["priority"] or report["cores"]:
+                return report
+        if time.monotonic() >= deadline:
+            return report
+        time.sleep(0.4)
 
 
 def current_memory_mb() -> float:

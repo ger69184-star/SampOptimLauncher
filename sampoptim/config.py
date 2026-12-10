@@ -74,6 +74,12 @@ class OptimizeSettings:
     stable_input: bool = True
     # Оверлей FPS/времени кадра поверх игры (рисует Lua-скрипт).
     fps_overlay: bool = False
+    # Низкая задержка: vsync выключается при капе FPS (патч движка) —
+    # кадр показывается сразу, отклик «рука → экран» меньше.
+    low_latency: bool = True
+    # Максимум CPU при запуске игры: приоритет HIGH, привязка к
+    # производительным ядрам (гибридные CPU), схема питания на максимум.
+    cpu_boost: bool = True
 
     def validate(self) -> OptimizeSettings:
         self.far_clip = _clamp(float(self.far_clip), 0.2, 2.0)
@@ -91,6 +97,8 @@ class OptimizeSettings:
             self.fps_limit = 60
         self.stable_input = bool(self.stable_input)
         self.fps_overlay = bool(self.fps_overlay)
+        self.low_latency = bool(self.low_latency)
+        self.cpu_boost = bool(self.cpu_boost)
         if self.preset not in PRESETS:
             self.preset = "balanced"
         return self
@@ -123,6 +131,9 @@ class Settings:
     history: list[dict[str, Any]] = field(default_factory=list)
     last_servers: list[dict[str, Any]] = field(default_factory=list)
     language: str = "ru"
+    # Встроенная запись экрана игры (AVI/MJPG).
+    rec_fps: int = 30
+    rec_quality: int = 90
 
     def validate(self) -> Settings:
         self.nickname = (self.nickname or "Player").strip()[:24] or "Player"
@@ -136,6 +147,17 @@ class Settings:
                 setattr(self, name, [])
         self.history = self.history[:50]
         self.last_servers = self.last_servers[:50]
+        try:
+            self.rec_fps = int(self.rec_fps)
+        except (TypeError, ValueError):
+            self.rec_fps = 30
+        if self.rec_fps not in (15, 24, 30, 60):
+            self.rec_fps = 30
+        try:
+            self.rec_quality = int(self.rec_quality)
+        except (TypeError, ValueError):
+            self.rec_quality = 90
+        self.rec_quality = int(_clamp(self.rec_quality, 50, 95))
         return self
 
     # -- сериализация -------------------------------------------------------
@@ -153,6 +175,8 @@ class Settings:
             "history": self.history,
             "last_servers": self.last_servers,
             "language": self.language,
+            "rec_fps": self.rec_fps,
+            "rec_quality": self.rec_quality,
         }
 
     @classmethod
@@ -167,6 +191,8 @@ class Settings:
                 "refresh_interval",
                 "low_priority_when_idle",
                 "language",
+                "rec_fps",
+                "rec_quality",
             ):
                 if name in data:
                     setattr(obj, name, data[name])

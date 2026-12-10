@@ -118,6 +118,14 @@ local FRAME_LIMIT_ADDR = 0xC1704C
 local LIMITER_ON_ADDR = 0xBA6794
 local FRAME_DELAY_ADDR = 0x53E94A
 
+-- NoLimiterVsync (ExternalFrameLimiter): на 0x745240 лежит
+--   A0 94 67 BA 00 84 C0 75 0D   (mov al,[BA6794]; test al,al; jnz +0D)
+-- При включённом капе кадр ждёт вертикальную синхронизацию → буфер
+-- кадров → задержка «рука → экран». Замена операнда 0D→00 по адресу
+-- 0x745248 убирает это ожидание (только пока лимитер включён).
+local VSYNC_PATCH_ADDR = 0x745240
+local VSYNC_SIG = { 0xA0, 0x94, 0x67, 0xBA, 0x00, 0x84, 0xC0, 0x75, 0x0D }
+
 -- CTimer::m_FrameCounter — для расчёта FPS оверлея.
 local FRAME_COUNTER_ADDR = 0xB7CB4C
 
@@ -146,6 +154,7 @@ local DEFAULT_CONFIG = {
   fps_limit = 60,       -- кап: 0 = без лимита, иначе 30/60/100/120
   stable_input = true,  -- ровный отклик: убрать 14-мс двойной кадр
   fps_overlay = false,  -- оверлей FPS поверх игры
+  low_latency = true,   -- vsync-off при капе: меньше очередь кадров
 }
 
 local cfg = {}
@@ -211,6 +220,7 @@ local orig = {
   limiter_byte = nil,   -- оригинальный байт Frame Limiter (0xBA6794)
   frame_limit = nil,    -- оригинальный RsGlobal.frameLimit
   delay_byte = nil,     -- оригинальный байт 14-мс задержки (0x53E94C)
+  vsync_byte = nil,     -- оригинальный операнд vsync-ожидания (0x745248)
   frame_state_captured = false,
   code = {},       -- [addr] = {size, bytes}
   arrays_captured = false,
@@ -475,11 +485,23 @@ end
 
 -- ------------------------------------------------------- кап FPS и отклик
 
+local function vsync_patch_supported()
+  for i = 0, 8 do
+    if read_u8(VSYNC_PATCH_ADDR + i) ~= VSYNC_SIG[i + 1] then
+      return false
+    end
+  end
+  return true
+end
+
 local function capture_frame_state()
   if orig.frame_state_captured then return end
   orig.limiter_byte = read_u8(LIMITER_ON_ADDR)
   orig.frame_limit = memory.read(FRAME_LIMIT_ADDR, 4, false)
   orig.delay_byte = read_u8(FRAME_DELAY_ADDR + 2)
+  if vsync_patch_supported() then
+    orig.vsync_byte = read_u8(VSYNC_PATCH_ADDR + 8)
+  end
   orig.frame_state_captured = true
 end
 
@@ -519,6 +541,16 @@ local function apply_frame_cap()
     local target = want_delay_off and 0x00 or (orig.delay_byte or 0x0E)
     if read_u8(FRAME_DELAY_ADDR + 2) ~= target then
       memory.write(FRAME_DELAY_ADDR + 2, target, 1, true)
+    end
+  end
+
+  -- Низкая задержка: при капе кадр не ждёт vsync → меньше очередь
+  -- кадров → отклик «рука → экран» короче (только с включённым капом).
+  if vsync_patch_supported() then
+    local want_vsync_off = (cap > 0) and cfg.low_latency
+    local vtarget = want_vsync_off and 0x00 or (orig.vsync_byte or 0x0D)
+    if read_u8(VSYNC_PATCH_ADDR + 8) ~= vtarget then
+      memory.write(VSYNC_PATCH_ADDR + 8, vtarget, 1, true)
     end
   end
 end
@@ -603,6 +635,9 @@ local function restore_all()
     end
     if orig.delay_byte then
       memory.write(FRAME_DELAY_ADDR + 2, orig.delay_byte, 1, true)
+    end
+    if orig.vsync_byte then
+      memory.write(VSYNC_PATCH_ADDR + 8, orig.vsync_byte, 1, true)
     end
   end
   if orig.arrays_captured then

@@ -13,12 +13,16 @@ from .catalog import Catalog
 from .config import ConfigStore
 from .game import (
     GameWatcher,
+    boost_running_game,
     launch_game,
     pop_show_request,
     request_show,
+    restore_power_plan,
     set_idle_priority,
+    switch_to_performance_power_plan,
 )
 from .query import ServerInfo
+from .recorder import ScreenRecorder
 from .ui.runner import JobRunner
 from .ui.theme import ACCENT, BG_ALT, apply_theme
 from .ui.theme import BG as BG_COLOR
@@ -137,9 +141,12 @@ class LauncherApp:
         self._auto_refresh_job: str | None = None
         self._closing = False
         self.custom_tab: Any = None
+        self.recorder = ScreenRecorder()
 
         self._build_ui()
         self._start_timers()
+        # Глобальный F9: старт/стоп записи экрана прямо в игре (Windows).
+        self.recorder.start_hotkey(self._on_record_hotkey)
         self.set_status("Готово. Выберите сервер или настройте оптимизацию.")
 
     # ------------------------------------------------------------- сборка UI
@@ -397,16 +404,54 @@ class LauncherApp:
             # Колбэк из фонового потока — возвращаем в Tk.
             self.runner.post(self._on_game_exited)
 
-        self._game_watcher = GameWatcher(on_exited)
+        self._game_watcher = GameWatcher(
+            on_exited, on_game_appeared=self._on_game_appeared)
         self._game_watcher.start()
+
+    def _on_game_appeared(self) -> None:
+        """Из потока наблюдателя: игра запущена → CPU-буст и питание."""
+        if not self.store.settings.optimize.cpu_boost:
+            return
+        report = boost_running_game()
+        switch_to_performance_power_plan()
+        if report.get("priority") or report.get("cores"):
+            cores = report.get("cores") or ""
+            text = "CPU-буст: приоритет HIGH"
+            if cores:
+                text += f", {cores}"
+            text += ", схема питания на максимум"
+            self.runner.post(self.set_status, text)
 
     def _on_game_exited(self) -> None:
         self._game_watcher = None
+        restore_power_plan()  # вернуть схему питания, как была
         set_idle_priority(False)
         if self.store.settings.hide_on_game_start:
             self.show_window("Игра закрыта — лаунчер снова виден")
         else:
             self.set_status("Игра закрыта")
+
+    # ------------------------------------------------------------ запись экрана
+
+    def _on_record_hotkey(self) -> None:
+        """F9 из потока хоткея → в главный поток Tk."""
+        self.runner.post(self._toggle_recording)
+
+    def _toggle_recording(self) -> None:
+        settings = self.store.settings
+        if self.recorder.is_recording:
+            path = self.recorder.stop()
+            if path:
+                self.set_status(f"⏹ Запись сохранена: {path.name}")
+            else:
+                self.set_status("⏹ Запись остановлена")
+            return
+        err = self.recorder.start(settings.rec_fps, settings.rec_quality)
+        if err:
+            self.set_status(err)
+            return
+        self.set_status(
+            f"⏺ Запись экрана: {settings.rec_fps} FPS — F9 или кнопка «Стоп»")
 
     def launch_singleplayer(self) -> None:
         """Запуск GTA без сервера (для отладки)."""
@@ -440,6 +485,11 @@ class LauncherApp:
 
     def quit_after_uninstall(self) -> None:
         self._closing = True
+        try:
+            self.recorder.shutdown()
+        except Exception:
+            pass
+        restore_power_plan()
         try:
             self.runner.shutdown()
             if self._game_watcher is not None:

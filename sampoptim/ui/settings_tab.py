@@ -72,6 +72,8 @@ class SettingsTab:
         ttk.Label(row, text="Обновлять список каждые (сек):", width=26,
                   anchor="w").pack(side="left")
         self.interval_var = tk.IntVar(value=60)
+        self.rec_fps_var = tk.StringVar(value="30")
+        self.rec_quality_var = tk.StringVar(value="90")
         spin = ttk.Spinbox(row, from_=15, to=3600, textvariable=self.interval_var,
                            width=8)
         spin.pack(side="left", padx=6)
@@ -96,6 +98,42 @@ class SettingsTab:
                  "затем удаляет саму программу при выходе.",
             style="Dim.TLabel", wraplength=560,
         ).pack(anchor="w", padx=10, pady=(0, 8))
+
+        # Запись экрана (встроенная, AVI/MJPG).
+        rec = ttk.Labelframe(
+            box, text="Запись экрана игры (встроенная, AVI — без сторонних программ)")
+        rec.pack(fill="x", pady=(10, 0), padx=10)
+
+        rec_row = ttk.Frame(rec)
+        rec_row.pack(fill="x", padx=10, pady=(6, 2))
+        ttk.Label(rec_row, text="Частота:").pack(side="left")
+        ttk.Combobox(rec_row, textvariable=self.rec_fps_var, width=5,
+                     state="readonly", values=("15", "24", "30", "60")).pack(
+            side="left", padx=(4, 14))
+        ttk.Label(rec_row, text="Качество:").pack(side="left")
+        ttk.Combobox(rec_row, textvariable=self.rec_quality_var, width=5,
+                     state="readonly",
+                     values=("60", "70", "80", "90", "95")).pack(
+            side="left", padx=4)
+        ttk.Label(rec_row, text="(JPEG, выше — толще файл)",
+                  style="Dim.TLabel").pack(side="left", padx=6)
+
+        rec_btns = ttk.Frame(rec)
+        rec_btns.pack(fill="x", padx=10, pady=2)
+        ttk.Button(rec_btns, text="⏺ Запись / ⏹ Стоп (F9)",
+                   command=self.toggle_record).pack(side="left")
+        ttk.Button(rec_btns, text="Открыть папку записей",
+                   command=self.open_videos_dir).pack(side="left", padx=6)
+        self.rec_state = ttk.Label(rec_btns, text="", style="Dim.TLabel")
+        self.rec_state.pack(side="left", padx=8)
+        ttk.Label(
+            rec,
+            text="Пишется окно игры в фоне (GDI → AVI/MJPEG): работает F9 "
+                 "прямо в игре, запись стартует с первым кадром. Файл "
+                 "открывается любым плеером; при закрытии игры запись "
+                 "останавливается автоматически.",
+            style="Dim.TLabel", wraplength=560,
+        ).pack(anchor="w", padx=10, pady=(2, 8))
 
         # О приложении
         ttk.Label(
@@ -127,6 +165,9 @@ class SettingsTab:
         self.autorefresh_var.set(bool(s.auto_refresh_servers))
         self.lowpri_var.set(bool(s.low_priority_when_idle))
         self.interval_var.set(int(s.refresh_interval))
+        self.rec_fps_var.set(str(s.rec_fps))
+        self.rec_quality_var.set(str(s.rec_quality))
+        self._update_rec_state()
         self._update_game_status()
 
     def _update_game_status(self) -> None:
@@ -166,6 +207,14 @@ class SettingsTab:
             s.refresh_interval = int(self.interval_var.get())
         except Exception:
             s.refresh_interval = 60
+        try:
+            s.rec_fps = int(self.rec_fps_var.get())
+        except Exception:
+            s.rec_fps = 30
+        try:
+            s.rec_quality = int(self.rec_quality_var.get())
+        except Exception:
+            s.rec_quality = 90
         self.app.store.save()
         self.status.configure(text="✓ Сохранено")
         self.app.set_status("Настройки сохранены")
@@ -212,6 +261,25 @@ class SettingsTab:
     def open_data_dir(self) -> None:
         path = data_dir()
         self.app.open_path(path)
+
+    def open_videos_dir(self) -> None:
+        from ..recorder import videos_dir
+        self.app.open_path(videos_dir())
+
+    def toggle_record(self) -> None:
+        self.app._toggle_recording()
+        self._update_rec_state()
+
+    def _update_rec_state(self) -> None:
+        rec = self.app.recorder
+        if rec.is_recording:
+            self.rec_state.configure(
+                text=f"⏺ Идёт запись ({self.rec_fps_var.get()} FPS) — F9 для стопа")
+        elif rec.last_path is not None:
+            self.rec_state.configure(
+                text=f"⏹ Последняя запись: {rec.last_path.name}")
+        else:
+            self.rec_state.configure(text="⏹ Не записывает")
 
     def clear_cache(self) -> None:
         from ..paths import cache_dir
