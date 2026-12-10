@@ -69,6 +69,11 @@ class OptimizeSettings:
     color_filter: str = "neutral"     # warm | neutral | cold
     # Лимит FPS: 0 = без лимита, иначе 30/60/100...
     fps_limit: int = 60
+    # Ровный отклик: убирает 14-мс «двойной кадр» движка, чтобы отклик
+    # управления не дёргался при капе FPS (только при включённом лимите).
+    stable_input: bool = True
+    # Оверлей FPS/времени кадра поверх игры (рисует Lua-скрипт).
+    fps_overlay: bool = False
 
     def validate(self) -> OptimizeSettings:
         self.far_clip = _clamp(float(self.far_clip), 0.2, 2.0)
@@ -84,6 +89,8 @@ class OptimizeSettings:
             self.fps_limit = 60
         if self.fps_limit not in (0, 30, 60, 100, 120):
             self.fps_limit = 60
+        self.stable_input = bool(self.stable_input)
+        self.fps_overlay = bool(self.fps_overlay)
         if self.preset not in PRESETS:
             self.preset = "balanced"
         return self

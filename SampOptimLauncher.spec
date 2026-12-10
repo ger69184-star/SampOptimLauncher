@@ -60,6 +60,7 @@ exe = EXE(
     upx_exclude=[],
     runtime_tmpdir=None,
     console=False,          # без консоли — обычное оконное приложение
+    icon="resources/icon.ico",  # иконка exe (resources/icon.ico)
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,

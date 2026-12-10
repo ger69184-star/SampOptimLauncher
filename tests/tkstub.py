@@ -501,6 +501,9 @@ class FakeDialogs:
         self.string_response: str | None = "127.0.0.1:7777"
         self.yes_no_response: bool = True
         self.directory_response: str | None = None
+        self.text_response: str | None = None
+        self.open_file_response: str | None = None
+        self.save_file_response: str | None = None
 
     def ask_string(self, title: str, prompt: str, initialvalue: str = "") -> str | None:
         self.asked.append((title, prompt))
@@ -519,3 +522,16 @@ class FakeDialogs:
     def ask_directory(self, title: str) -> str | None:
         self.asked.append((title, ""))
         return self.directory_response
+
+    def ask_text(self, title: str, prompt: str, initial: str = "") -> str | None:
+        self.asked.append((title, prompt))
+        return self.text_response
+
+    def ask_open_file(self, title: str, filetypes=None) -> str | None:
+        self.asked.append((title, ""))
+        return self.open_file_response
+
+    def ask_save_file(self, title: str, defaultextension: str = ".json",
+                      initialfile: str = "") -> str | None:
+        self.asked.append((title, ""))
+        return self.save_file_response

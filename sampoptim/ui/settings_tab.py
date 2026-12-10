@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..paths import data_dir, find_game_dir, is_game_dir
@@ -108,6 +110,10 @@ class SettingsTab:
         save_row.pack(fill="x", pady=(14, 0))
         ttk.Button(save_row, text="💾 Сохранить настройки", style="Accent.TButton",
                    command=self.save).pack(side="left")
+        ttk.Button(save_row, text="⬆ Экспорт…",
+                   command=self.export_settings).pack(side="left", padx=(12, 0))
+        ttk.Button(save_row, text="⬇ Импорт…",
+                   command=self.import_settings).pack(side="left", padx=6)
         self.status = ttk.Label(save_row, text="", style="Dim.TLabel")
         self.status.pack(side="left", padx=10)
 
@@ -167,6 +173,41 @@ class SettingsTab:
         self.app.on_settings_saved()
 
     # ------------------------------------------------------------- действия
+
+    def export_settings(self) -> None:
+        """Сохраняет все настройки (включая избранное) в JSON-файл."""
+        path = self.app.ask_save_file("Экспорт настроек", ".json",
+                                      "sampoptim_settings.json")
+        if not path:
+            return
+        try:
+            payload = json.dumps(self.app.store.settings.as_dict(),
+                                 ensure_ascii=False, indent=2)
+            Path(path).write_text(payload, encoding="utf-8")
+        except OSError as exc:
+            self.app.show_error("Экспорт", str(exc))
+            return
+        self.status.configure(text="✓ Экспортировано")
+        self.app.set_status(f"Настройки экспортированы: {path}")
+
+    def import_settings(self) -> None:
+        """Загружает настройки из JSON (с подтверждением через перезапись)."""
+        path = self.app.ask_open_file(
+            "Импорт настроек", [("JSON", "*.json"), ("Все файлы", "*.*")])
+        if not path:
+            return
+        try:
+            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            self.app.show_error("Импорт", f"Не удалось прочитать файл:\n{exc}")
+            return
+        from ..config import Settings
+        settings = Settings.from_dict(raw)
+        self.app.store.save(settings=settings)
+        self.load_from_settings()
+        self.app.on_settings_saved()
+        self.status.configure(text="✓ Импортировано")
+        self.app.set_status("Настройки импортированы из файла")
 
     def open_data_dir(self) -> None:
         path = data_dir()

@@ -15,6 +15,7 @@ import pytest
 import tkstub
 
 from sampoptim import servers as srv_module
+from sampoptim.config import ConfigStore
 from sampoptim.query import ServerInfo
 
 pytestmark = pytest.mark.usefixtures("isolated_data_dir")
@@ -43,7 +44,6 @@ def env(tmp_path: Path, fake_game_dir: Path):
 
     from sampoptim.app import LauncherApp
     from sampoptim.catalog import Catalog
-    from sampoptim.config import ConfigStore
 
     store = ConfigStore(path=tmp_path / "config.json")
     dialogs = tkstub.FakeDialogs()
@@ -69,7 +69,7 @@ class TestBuild:
     def test_window_builds(self, env):
         app = env["app"]
         tabs = app.notebook.tabs()
-        assert len(tabs) == 4
+        assert len(tabs) == 5
         assert app.status_label is not None
         assert app.servers_tab is not None
         assert app.mods_tab is not None
@@ -479,7 +479,7 @@ class TestRealTkinter:
             store = ConfigStore(path=Path("/tmp") / "ui_smoke_config.json")
             app = LauncherApp(root, tk_mod, ttk, store, Catalog.load(),
                               dialogs=tkstub.FakeDialogs())
-            assert len(app.notebook.tabs()) == 4
+            assert len(app.notebook.tabs()) == 5
             app.pump_for_tests()
         finally:
             try:
@@ -500,3 +500,175 @@ class TestCliUninstall:
         code = app_module.main()
         assert code == 0
         assert not (data_dir() / "junk.txt").exists()
+
+
+
+class TestCustomTab:
+    """Вкладка «Кастомизация»: браузер IMG и замены файлов."""
+
+    @staticmethod
+    def _make_game_img(game_dir: Path) -> Path:
+        import struct as _struct
+        img = game_dir / "gta3.img"
+        entries = [
+            ("infernus.dff", b"DFF-ORIGINAL-CONTENT" + b"\x00" * 100),
+            ("infernus.txd", b"TXD-ORIGINAL-CONTENT" + b"\x00" * 100),
+        ]
+        header = b"VER2" + _struct.pack("<I", len(entries))
+        first_sector = (8 + 32 * len(entries) + 2047) // 2048
+        table = b""
+        data = b""
+        cursor_sector = first_sector
+        for name, payload in entries:
+            size = (len(payload) + 2047) // 2048
+            table += _struct.pack("<IHH", cursor_sector, size, 0)
+            table += name.encode().ljust(24, b"\x00")
+            data += payload.ljust(size * 2048, b"\x00")
+            cursor_sector += size
+        pad = first_sector * 2048 - (8 + 32 * len(entries))
+        img.write_bytes(header + table + b"\x00" * pad + data)
+        return img
+
+    @staticmethod
+    def _set_game_dir(app, fake_game_dir: Path) -> None:
+        app.store.settings.game_dir = str(fake_game_dir)
+        app.store.save()
+
+    def test_tab_builds_and_finds_archives(self, env, fake_game_dir: Path):
+        app = env["app"]
+        assert len(app.notebook.tabs()) == 5
+        self._make_game_img(fake_game_dir)
+        self._set_game_dir(app, fake_game_dir)
+        app.custom_tab.refresh_archives()
+        _wait(app)
+        assert "gta3.img" in app.custom_tab.img_var.get()
+        assert app.custom_tab.entry_tree.get_children()
+
+    def test_replace_restore_roundtrip(self, env, fake_game_dir: Path,
+                                       tmp_path: Path):
+        app, dialogs = env["app"], env["dialogs"]
+        img = self._make_game_img(fake_game_dir)
+        self._set_game_dir(app, fake_game_dir)
+        app.custom_tab.refresh_archives()
+        _wait(app)
+        first = app.custom_tab.entry_tree.get_children()[0]
+        app.custom_tab.entry_tree.selection_set(first)
+        source = tmp_path / "new_model.dff"
+        source.write_bytes(b"NEW-MODEL-BYTES" * 50)
+        dialogs.open_file_response = str(source)
+        app.custom_tab.replace_selected()
+        _wait(app)
+        from sampoptim.imgtool import ImgArchive
+        entry = ImgArchive(img).find("infernus.dff")
+        assert ImgArchive(img).read_entry(entry).startswith(b"NEW-MODEL-BYTES")
+        app.custom_tab.refresh_installed()
+        _wait(app)
+        rows = app.custom_tab.installed_tree.get_children()
+        assert any("infernus.dff" in str(app.custom_tab.installed_tree.item(r)["values"])
+                   for r in rows)
+        dialogs.yes_no_response = True
+        app.custom_tab.restore_selected()
+        _wait(app)
+        entry = ImgArchive(img).find("infernus.dff")
+        status = app.custom_tab.status.cget("text")
+        assert ImgArchive(img).read_entry(entry).startswith(b"DFF-ORIGINAL"), status
+
+    def test_loose_file_replace(self, env, fake_game_dir: Path, tmp_path: Path):
+        app, dialogs = env["app"], env["dialogs"]
+        self._set_game_dir(app, fake_game_dir)
+        (fake_game_dir / "data").mkdir(exist_ok=True)
+        target = fake_game_dir / "data" / "handling.cfg"
+        target.write_text("old handling", encoding="utf-8")
+        source = tmp_path / "handling.cfg"
+        source.write_text("new handling", encoding="utf-8")
+        dialogs.open_file_response = str(source)
+        dialogs.text_response = "data/handling.cfg"
+        app.custom_tab.replace_loose_flow()
+        _wait(app)
+        assert target.read_text(encoding="utf-8") == "new handling"
+        from sampoptim.paths import data_dir
+        assert (data_dir() / "img_backups" / "loose" / "data__handling.cfg.bin").is_file()
+
+
+class TestServersImportAndFavorites:
+    def test_import_servers_dialog(self, env):
+        app, dialogs = env["app"], env["dialogs"]
+        dialogs.text_response = "1.2.3.4:7777\n# комментарий\n5.6.7.8"
+        app.servers_tab.import_servers_dialog()
+        _wait(app)
+        assert len(env["store"].settings.favorites) == 2
+        assert app.servers_tab.source_mode == "favorites"
+
+    def test_add_all_shown(self, env, monkeypatch):
+        sample = [_server("1.1.1.1", "Alpha"), _server("2.2.2.2", "Bravo")]
+        monkeypatch.setattr(srv_module, "fetch_masterlist",
+                            lambda *a, **k: list(sample))
+        app = env["app"]
+        app.servers_tab.refresh()
+        _wait(app)
+        shown = len(app.servers_tab.shown)
+        assert shown > 0
+        app.servers_tab.add_all_shown_to_favorites()
+        assert len(env["store"].settings.favorites) == shown
+
+    def test_quick_links_after_connect(self, env, monkeypatch):
+        sample = [_server("5.5.5.5", "Quick One")]
+        monkeypatch.setattr(srv_module, "fetch_masterlist",
+                            lambda *a, **k: list(sample))
+        monkeypatch.setattr("sampoptim.app.launch_game",
+                            lambda *a, **k: object())
+
+        class _Watcher:
+            def __init__(self, *a, **k):
+                pass
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        monkeypatch.setattr("sampoptim.app.GameWatcher", _Watcher)
+        app = env["app"]
+        app.store.settings.game_dir = str(env["game_dir"])
+        app.store.save()
+        app.servers_tab.refresh()
+        _wait(app)
+        children = app.servers_tab.tree.get_children()
+        app.servers_tab.tree.selection_set(children[0])
+        app.servers_tab.connect_selected()
+        _wait(app)
+        assert env["store"].settings.last_servers
+        app.servers_tab.update_quick_links()  # не падает
+
+
+class TestResponseAndExport:
+    def test_stable_input_and_overlay_persist(self, env, fake_game_dir: Path):
+        app = env["app"]
+        app.store.settings.game_dir = str(fake_game_dir)
+        app.store.save()
+        app.optimize_tab.stable_input_var.set(False)
+        app.optimize_tab.fps_overlay_var.set(True)
+        app.optimize_tab.apply()
+        _wait(app)
+        reloaded = env["store"].reload()
+        assert reloaded.optimize.stable_input is False
+        assert reloaded.optimize.fps_overlay is True
+        cfg_path = env["game_dir"] / "moonloader" / "sampoptim_config.json"
+        cfg = json.loads(cfg_path.read_text("utf-8"))
+        assert cfg["stable_input"] is False
+        assert cfg["fps_overlay"] is True
+
+    def test_settings_export_import(self, env, tmp_path: Path):
+        app, dialogs = env["app"], env["dialogs"]
+        app.store.settings.nickname = "ExportedNick"
+        app.store.save()
+        out = tmp_path / "settings.json"
+        dialogs.save_file_response = str(out)
+        app.settings_tab.export_settings()
+        assert out.is_file()
+        app.store.settings.nickname = "OtherNick"
+        app.store.save()
+        dialogs.open_file_response = str(out)
+        app.settings_tab.import_settings()
+        assert app.store.settings.nickname == "ExportedNick"

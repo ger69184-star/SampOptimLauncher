@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from .. import servers as srv
 from ..query import QueryError, SampQuerier, ServerInfo
+from .theme import row_tag, stripe_tree
 
 if TYPE_CHECKING:
     from ..app import LauncherApp
@@ -84,9 +85,15 @@ class ServersTab:
         self.refresh_btn = ttk.Button(toolbar, text="⟳ Обновить", command=self.refresh)
         self.refresh_btn.pack(side="left", padx=4)
         ttk.Button(toolbar, text="＋ По IP", command=self.add_by_ip_dialog).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="📋 Импорт", command=self.import_servers_dialog).pack(
+            side="left", padx=4)
         self.fav_btn = ttk.Button(toolbar, text="☆ В избранное", command=self.toggle_favorite)
         self.fav_btn.pack(side="left", padx=4)
-        ttk.Button(toolbar, text="Пингануть список", command=self.ping_visible).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="★ Все показанные",
+                   command=self.add_all_shown_to_favorites).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Пингануть", command=self.ping_visible).pack(side="left", padx=4)
+        ttk.Button(toolbar, text="Прямое подключение",
+                   command=self.direct_connect_dialog).pack(side="left", padx=4)
         ttk.Button(toolbar, text="▶ Играть", style="Accent.TButton",
                    command=self.connect_selected).pack(side="right", padx=4)
 
@@ -106,9 +113,15 @@ class ServersTab:
         scroll = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scroll.set)
         self.tree.pack(side="left", fill="both", expand=True)
+        stripe_tree(self.tree)
         scroll.pack(side="right", fill="y")
         self.tree.bind("<Double-1>", lambda e: self.connect_selected())
         self.tree.bind("<<TreeviewSelect>>", lambda e: self._on_select())
+
+        # Быстрый вход: последние серверы — один клик.
+        self.quick_frame = ttk.Frame(self.frame)
+        self.quick_frame.pack(fill="x", padx=10, pady=(0, 2))
+        self.update_quick_links()
 
         bottom = ttk.Frame(self.frame)
         bottom.pack(fill="x", padx=10, pady=(0, 6))
@@ -218,7 +231,7 @@ class ServersTab:
         tree = self.tree
         favorites = self.app.store.settings.favorites
         tree.delete(*tree.get_children())
-        for info in self.shown[:800]:
+        for index, info in enumerate(self.shown[:800]):
             star = "★" if srv.is_favorite(favorites, info.key) else ""
             ping = "—" if info.ping < 0 else str(info.ping)
             tree.insert("", "end", iid=info.key, values=(
@@ -229,7 +242,7 @@ class ServersTab:
                 info.language or "",
                 ping,
                 info.address,
-            ))
+            ), tags=(row_tag(index),))
         total = len(self.shown)
         self.info_label.configure(text=f"Показано: {min(total, 800)} из {total}")
 
@@ -392,3 +405,98 @@ class ServersTab:
             self.app.show_error("Ошибка", str(exc))
             return
         self.app.connect_to_server(info)
+
+    # ------------------------------------------------------------ импорт/массовое
+
+    def import_servers_dialog(self) -> None:
+        """Вставка списка адресов (по одному в строке) в избранное."""
+        text = self.app.ask_text(
+            "Импорт серверов",
+            "Вставьте адреса — по одному в строке (ip или ip:port).\n"
+            "Строки, начинающиеся с #, игнорируются.\n\n"
+            "Пример:\n5.101.0.10:7777\n185.22.153.110\n# мой сервер",
+        )
+        if not text:
+            return
+        added_new = 0
+        bad: list[str] = []
+        settings = self.app.store.settings
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            try:
+                info = srv.make_manual_server(line)
+            except QueryError:
+                bad.append(line)
+                continue
+            before = len(settings.favorites)
+            settings.favorites = srv.add_favorite(settings.favorites, info)
+            if len(settings.favorites) != before:
+                added_new += 1
+        if added_new == 0 and not bad:
+            self.app.set_status("Импорт: пустой список")
+            return
+        self.app.store.save()
+        self.src_var.set("favorites")
+        self.source_mode = "favorites"
+        self.apply_filters()
+        note = f", отброшено адресов: {len(bad)}" if bad else ""
+        if added_new:
+            self.app.set_status(f"Импорт завершён: добавлено {added_new}{note}")
+        else:
+            self.app.show_error(
+                "Импорт",
+                "Ни один адрес не распознан.\n"
+                "Пример: 5.101.0.10:7777 или 185.22.153.110" + note,
+            )
+
+    def add_all_shown_to_favorites(self) -> None:
+        """Добавляет все показанные (отфильтрованные) серверы в избранное."""
+        if not self.shown:
+            self.app.set_status("Список пуст — обновите серверы")
+            return
+        settings = self.app.store.settings
+        added = 0
+        for info in self.shown:
+            before = len(settings.favorites)
+            settings.favorites = srv.add_favorite(settings.favorites, info)
+            if len(settings.favorites) != before:
+                added += 1
+        if added:
+            self.app.store.save()
+        self.repopulate()
+        if added:
+            self.app.set_status(f"В избранное добавлено: {added}")
+        else:
+            self.app.set_status("Все показанные серверы уже в избранном")
+
+    # ----------------------------------------------------------- быстрый вход
+
+    def update_quick_links(self) -> None:
+        """Кнопки «▶ недавние серверы» под таблицей."""
+        frame = getattr(self, "quick_frame", None)
+        if frame is None:
+            return
+        ttk = self.app.ttk
+        for child in frame.winfo_children():
+            try:
+                child.destroy()
+            except Exception:
+                pass
+        recents = self.app.store.settings.last_servers[:3]
+        ttk.Label(frame, text="Быстрый вход:", style="Dim.TLabel").pack(
+            side="left", padx=(0, 6))
+        if not recents:
+            ttk.Label(frame, text="—", style="Dim.TLabel").pack(side="left")
+            return
+        for raw in recents:
+            info = ServerInfo.from_dict(raw)
+            title = (info.hostname or info.address)
+            if len(title) > 26:
+                title = title[:24] + "…"
+            ttk.Button(
+                frame, style="Ghost.TButton",
+                text=f"▶ {title}",
+                command=lambda i=info: self.app.connect_to_server(i),
+            ).pack(side="left", padx=2)

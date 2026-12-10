@@ -115,3 +115,13 @@ class TestConfigStore:
         store.save()
         leftovers = list(tmp_path.glob("*.tmp"))
         assert leftovers == []
+
+
+def test_response_settings_roundtrip(store):
+    s = store.reload()
+    s.optimize.stable_input = False
+    s.optimize.fps_overlay = True
+    store.save(s)
+    again = store.reload()
+    assert again.optimize.stable_input is False
+    assert again.optimize.fps_overlay is True

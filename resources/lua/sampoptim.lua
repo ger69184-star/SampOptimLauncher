@@ -104,6 +104,23 @@ local AMBIENT_FIX = {
   { addr = 12044096, value = 0.4 },
 }
 
+-- Кап FPS и стабильный отклик (GTA SA 1.0 US; адреса сверены с кодом exe
+-- и инструментом ExternalFrameLimiter, lotsofs/ExternalFrameLimiter):
+--   0xC1704C  RsGlobal.frameLimit (dword) — сколько кадров/с допускает
+--             главный цикл (игра пишет туда 30 при старте);
+--   0xBA6794  FrontEndMenuManager.m_bFrameLimiter (byte) — включает ли
+--             цикл проверку frameLimit (без неё лимит игнорируется);
+--   0x53E94A  Idle: 83 F8 0E 72 E1 (cmp eax,14h; jb) — «14-мс задержка»,
+--             из-за которой кадры идут пачками (33/47 мс при капе 30) и
+--             отклик мыши/клавиш «прыгает». Замена байта 0E→00 убирает
+--             ожидание → ровные интервалы → стабильный отклик.
+local FRAME_LIMIT_ADDR = 0xC1704C
+local LIMITER_ON_ADDR = 0xBA6794
+local FRAME_DELAY_ADDR = 0x53E94A
+
+-- CTimer::m_FrameCounter — для расчёта FPS оверлея.
+local FRAME_COUNTER_ADDR = 0xB7CB4C
+
 -- Допустимые первые байты функций («пролог») для проверки версии игры.
 local PROLOGUES = {
   [0x55] = true, [0x53] = true, [0x56] = true, [0x57] = true,
@@ -126,6 +143,9 @@ local DEFAULT_CONFIG = {
   water_saturation = 1.0,
   night_glow = 1.0,
   color_filter = 'neutral',
+  fps_limit = 60,       -- кап: 0 = без лимита, иначе 30/60/100/120
+  stable_input = true,  -- ровный отклик: убрать 14-мс двойной кадр
+  fps_overlay = false,  -- оверлей FPS поверх игры
 }
 
 local cfg = {}
@@ -166,6 +186,9 @@ local function load_config()
   n = read_field(content, 'clouds', 'num');             if n then new.clouds = n end
   n = read_field(content, 'water_saturation', 'num');   if n then new.water_saturation = n end
   n = read_field(content, 'night_glow', 'num');         if n then new.night_glow = n end
+  n = read_field(content, 'fps_limit', 'num');          if n then new.fps_limit = n end
+  n = read_field(content, 'stable_input', 'bool');      if n ~= nil then new.stable_input = n end
+  n = read_field(content, 'fps_overlay', 'bool');       if n ~= nil then new.fps_overlay = n end
   local s = read_field(content, 'color_filter', 'str')
   if s then new.color_filter = s end
   return new
@@ -185,6 +208,10 @@ local orig = {
   far = nil, fog = nil, clouds = nil, water = nil, glow = nil,
   sky_top = nil, sky_bot = nil,
   ambient = nil,   -- оригинальный float яркости (noPostFX)
+  limiter_byte = nil,   -- оригинальный байт Frame Limiter (0xBA6794)
+  frame_limit = nil,    -- оригинальный RsGlobal.frameLimit
+  delay_byte = nil,     -- оригинальный байт 14-мс задержки (0x53E94C)
+  frame_state_captured = false,
   code = {},       -- [addr] = {size, bytes}
   arrays_captured = false,
 }
@@ -446,12 +473,103 @@ local function apply_particles(enable)
   applied.particles = enable
 end
 
+-- ------------------------------------------------------- кап FPS и отклик
+
+local function capture_frame_state()
+  if orig.frame_state_captured then return end
+  orig.limiter_byte = read_u8(LIMITER_ON_ADDR)
+  orig.frame_limit = memory.read(FRAME_LIMIT_ADDR, 4, false)
+  orig.delay_byte = read_u8(FRAME_DELAY_ADDR + 2)
+  orig.frame_state_captured = true
+end
+
+local function delay_patch_supported()
+  -- Сверяем код Idle (0x53E94A): 83 F8 ?? 72 E1 — как ExternalFrameLimiter.
+  -- Если байты другие (не 1.0 US / чужой патч) — не трогаем.
+  local b2 = read_u8(FRAME_DELAY_ADDR + 2)
+  return read_u8(FRAME_DELAY_ADDR) == 0x83
+     and read_u8(FRAME_DELAY_ADDR + 1) == 0xF8
+     and read_u8(FRAME_DELAY_ADDR + 3) == 0x72
+     and read_u8(FRAME_DELAY_ADDR + 4) == 0xE1
+     and (b2 == 0x0E or b2 == 0x00)
+end
+
+local function apply_frame_cap()
+  capture_frame_state()
+  local cap = math.floor(tonumber(cfg.fps_limit) or 60)
+  if cap < 0 then cap = 0 end
+  if cap > 0 and cap < 20 then cap = 20 end
+  if cap > 1000 then cap = 1000 end
+
+  -- Кап работает только при включённом байте Frame Limiter.
+  local want_limiter = cap > 0 and 1 or 0
+  if read_u8(LIMITER_ON_ADDR) ~= want_limiter then
+    memory.write(LIMITER_ON_ADDR, want_limiter, 1, false)
+  end
+  if cap > 0 then
+    local current = memory.read(FRAME_LIMIT_ADDR, 4, false)
+    if current ~= cap then
+      memory.write(FRAME_LIMIT_ADDR, cap, 4, false)
+    end
+  end
+
+  -- Ровный отклик: убираем 14-мс «двойной кадр» (только с включённым капом).
+  local want_delay_off = (cap > 0) and cfg.stable_input
+  if delay_patch_supported() then
+    local target = want_delay_off and 0x00 or (orig.delay_byte or 0x0E)
+    if read_u8(FRAME_DELAY_ADDR + 2) ~= target then
+      memory.write(FRAME_DELAY_ADDR + 2, target, 1, true)
+    end
+  end
+end
+
+-- ------------------------------------------------------------- оверлей FPS
+
+local overlay_font = nil
+local fps_shown, ms_shown = 0.0, 0.0
+local fps_frames0, fps_time0 = nil, nil
+
+local function draw_fps_overlay()
+  if not overlay_font then
+    local created = nil
+    for _, flag in ipairs({ 4, 0, 1 }) do
+      local ok, font = pcall(renderFontCreate, 'Arial', 14, flag)
+      if ok and font then
+        created = font
+        break
+      end
+    end
+    if not created then
+      log('оверлей FPS: шрифт недоступен — отключаю')
+      cfg.fps_overlay = false
+      return
+    end
+    overlay_font = created
+  end
+  local frames = memory.read(FRAME_COUNTER_ADDR, 4, false) or 0
+  local now = os.clock()
+  if fps_time0 == nil then
+    fps_frames0, fps_time0 = frames, now
+  elseif now - fps_time0 >= 0.5 then
+    local delta_frames = frames - fps_frames0
+    local dt = now - fps_time0
+    if delta_frames > 0 and dt > 0 then
+      fps_shown = delta_frames / dt
+      ms_shown = dt * 1000.0 / delta_frames
+    end
+    fps_frames0, fps_time0 = frames, now
+  end
+  local text = string.format('FPS %.0f  |  %.1f мс', fps_shown, ms_shown)
+  pcall(renderFontDrawText, overlay_font, text, 14, 120, 0xE07CD464)
+end
+
 local function apply_all()
   if not memory_ok then return end
   if not capture_arrays() then
     memory_ok = false
     return
   end
+  apply_frame_cap()
   apply_distance()
   apply_clouds()
   apply_water()
@@ -475,6 +593,18 @@ local function restore_all()
   applied.postfx = true
   applied.shadows = true
   applied.particles = true
+  -- Кап FPS и 14-мс задержка — как было до скрипта.
+  if orig.frame_state_captured then
+    if orig.limiter_byte then
+      memory.write(LIMITER_ON_ADDR, orig.limiter_byte, 1, false)
+    end
+    if orig.frame_limit then
+      memory.write(FRAME_LIMIT_ADDR, orig.frame_limit, 4, false)
+    end
+    if orig.delay_byte then
+      memory.write(FRAME_DELAY_ADDR + 2, orig.delay_byte, 1, true)
+    end
+  end
   if orig.arrays_captured then
     -- Возвращаем оригинальные массивы timecyc.
     cfg.far_clip, cfg.fog_start = 1.0, 1.0
@@ -525,6 +655,8 @@ function main()
 
     -- Раз в ~2.5 секунды (при 60 FPS) проверяем конфиг лаунчера.
     if frames % 150 == 0 then
+      -- Кап держим сами: SA-MP/меню могут переключить Frame Limiter.
+      apply_frame_cap()
       local f = io.open(config_path(), 'r')
       local content = nil
       if f then
@@ -547,6 +679,11 @@ function main()
       for _, a in ipairs(AMBIENT_FIX) do
         memory.setfloat(a.addr, a.value, false)
       end
+    end
+
+    -- Оверлей FPS (по желанию, из настроек лаунчера).
+    if cfg.fps_overlay and memory_ok then
+      draw_fps_overlay()
     end
   end
 end

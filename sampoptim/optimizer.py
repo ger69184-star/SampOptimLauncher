@@ -91,6 +91,8 @@ def write_optimizer_config(game_dir: Path, settings: OptimizeSettings) -> Path:
         "night_glow": settings.night_glow,
         "color_filter": settings.color_filter,
         "fps_limit": settings.fps_limit,
+        "stable_input": bool(settings.stable_input),
+        "fps_overlay": bool(settings.fps_overlay),
     }
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")

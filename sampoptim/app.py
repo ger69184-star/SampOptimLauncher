@@ -20,7 +20,10 @@ from .game import (
 )
 from .query import ServerInfo
 from .ui.runner import JobRunner
-from .ui.theme import apply_theme
+from .ui.theme import ACCENT, BG_ALT, apply_theme
+from .ui.theme import BG as BG_COLOR
+from .ui.theme import ENTRY_BG as ENTRY_COLOR
+from .ui.theme import FG as FG_COLOR
 
 SHOW_TICK_MS = 1000
 MEMORY_TICK_MS = 5000
@@ -53,6 +56,59 @@ class TkDialogs:
         from tkinter import filedialog
         return filedialog.askdirectory(title=title) or None
 
+    def ask_text(self, title: str, prompt: str, initial: str = "") -> str | None:
+        """Многострочный ввод (модальный)."""
+        import tkinter as tk
+
+        win = tk.Toplevel()
+        win.title(title)
+        win.geometry("520x360")
+        win.configure(bg=BG_COLOR)
+        tk.Label(win, text=prompt, wraplength=500, justify="left",
+                 bg=BG_COLOR, fg=FG_COLOR, font=("Segoe UI", 10)).pack(
+            padx=12, pady=(12, 6), anchor="w")
+        text = tk.Text(win, width=64, height=14, bg=ENTRY_COLOR, fg=FG_COLOR,
+                       insertbackground=FG_COLOR, relief="flat",
+                       font=("Consolas", 10))
+        text.pack(padx=12, pady=4, fill="both", expand=True)
+        if initial:
+            text.insert("1.0", initial)
+        result: dict[str, str | None] = {"value": None}
+
+        def ok() -> None:
+            result["value"] = text.get("1.0", "end-1c")
+            win.destroy()
+
+        bar = tk.Frame(win, bg=BG_COLOR)
+        bar.pack(fill="x", padx=12, pady=10)
+        tk.Button(bar, text="Отмена", command=win.destroy, width=10,
+                  bg=BG_ALT, fg=FG_COLOR, relief="flat").pack(side="right", padx=(6, 0))
+        tk.Button(bar, text="ОК", command=ok, width=10, bg=ACCENT, fg="#ffffff",
+                  relief="flat").pack(side="right")
+        win.grab_set()
+        win.wait_window()
+        return result["value"]
+
+    def ask_open_file(self, title: str,
+                      filetypes: list[tuple[str, str]] | None = None) -> str | None:
+        from tkinter import filedialog
+        chosen = filedialog.askopenfilename(
+            title=title,
+            filetypes=filetypes or [("Все файлы", "*.*")],
+        )
+        return chosen or None
+
+    def ask_save_file(self, title: str, defaultextension: str = ".json",
+                      initialfile: str = "") -> str | None:
+        from tkinter import filedialog
+        chosen = filedialog.asksaveasfilename(
+            title=title,
+            defaultextension=defaultextension,
+            initialfile=initialfile,
+            filetypes=[("JSON", "*.json"), ("Все файлы", "*.*")],
+        )
+        return chosen or None
+
 
 class LauncherApp:
     """Сборка интерфейса и вся коммуникация между вкладками."""
@@ -80,6 +136,7 @@ class LauncherApp:
         self._game_watcher: GameWatcher | None = None
         self._auto_refresh_job: str | None = None
         self._closing = False
+        self.custom_tab: Any = None
 
         self._build_ui()
         self._start_timers()
@@ -90,28 +147,31 @@ class LauncherApp:
     def _build_ui(self) -> None:
         _tk, ttk = self.tk, self.ttk
 
-        header = ttk.Frame(self.root)
+        header = ttk.Frame(self.root, style="Header.TFrame")
         header.pack(fill="x")
         ttk.Label(header, text="SampOptim", style="Title.TLabel").pack(
-            side="left", padx=(12, 4), pady=8)
+            side="left", padx=(14, 6), pady=9)
         ttk.Label(header, text=f"v{__version__} · SA-MP лаунчер",
-                  style="Dim.TLabel").pack(side="left", pady=10)
-        self.mem_label = ttk.Label(header, text="", style="Dim.TLabel")
-        self.mem_label.pack(side="right", padx=12)
+                  style="Subtitle.TLabel").pack(side="left", pady=12)
+        self.mem_label = ttk.Label(header, text="", style="Subtitle.TLabel")
+        self.mem_label.pack(side="right", padx=14)
 
         self.notebook = ttk.Notebook(self.root)
-        self.notebook.pack(fill="both", expand=True, padx=6, pady=(0, 4))
+        self.notebook.pack(fill="both", expand=True, padx=8, pady=(0, 4))
 
         servers_frame = ttk.Frame(self.notebook)
         mods_frame = ttk.Frame(self.notebook)
         optimize_frame = ttk.Frame(self.notebook)
+        custom_frame = ttk.Frame(self.notebook)
         settings_frame = ttk.Frame(self.notebook)
         self.notebook.add(servers_frame, text="  Серверы  ")
         self.notebook.add(mods_frame, text="  Моды  ")
         self.notebook.add(optimize_frame, text="  Оптимизация  ")
+        self.notebook.add(custom_frame, text="  Кастомизация  ")
         self.notebook.add(settings_frame, text="  Настройки  ")
 
         # Вкладки импортируем здесь, чтобы тесты могли подменить tkinter.
+        from .ui.custom_tab import CustomTab
         from .ui.mods_tab import ModsTab
         from .ui.optimize_tab import OptimizeTab
         from .ui.servers_tab import ServersTab
@@ -120,13 +180,14 @@ class LauncherApp:
         self.servers_tab = ServersTab(self, servers_frame)
         self.mods_tab = ModsTab(self, mods_frame)
         self.optimize_tab = OptimizeTab(self, optimize_frame)
+        self.custom_tab = CustomTab(self, custom_frame)
         self.settings_tab = SettingsTab(self, settings_frame)
 
-        status_bar = ttk.Frame(self.root)
+        status_bar = ttk.Frame(self.root, style="Header.TFrame")
         status_bar.pack(fill="x", side="bottom")
         self.status_label = ttk.Label(status_bar, text="", anchor="w",
-                                      style="Dim.TLabel")
-        self.status_label.pack(fill="x", padx=10, pady=4)
+                                      style="Subtitle.TLabel")
+        self.status_label.pack(fill="x", padx=12, pady=5)
 
         try:
             self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -253,6 +314,17 @@ class LauncherApp:
     def ask_directory(self, title: str) -> str | None:
         return self.dialogs.ask_directory(title)
 
+    def ask_text(self, title: str, prompt: str, initial: str = "") -> str | None:
+        return self.dialogs.ask_text(title, prompt, initial)
+
+    def ask_open_file(self, title: str,
+                      filetypes: list[tuple[str, str]] | None = None) -> str | None:
+        return self.dialogs.ask_open_file(title, filetypes)
+
+    def ask_save_file(self, title: str, defaultextension: str = ".json",
+                      initialfile: str = "") -> str | None:
+        return self.dialogs.ask_save_file(title, defaultextension, initialfile)
+
     def open_path(self, path: Path) -> None:
         try:
             if sys.platform == "win32":
@@ -274,7 +346,7 @@ class LauncherApp:
             self.set_status("Сначала укажите путь к GTA SA в настройках")
             if self.notebook is not None:
                 try:
-                    self.notebook.select(3)
+                    self.notebook.select(4)  # вкладка «Настройки»
                 except Exception:
                     pass
             return
@@ -292,6 +364,8 @@ class LauncherApp:
         settings.history = _add_history(settings.history, info)
         settings.last_servers = _add_history(settings.last_servers, info, limit=20)
         self.store.save()
+        if self.servers_tab is not None:
+            self.servers_tab.update_quick_links()
 
         hide = bool(settings.hide_on_game_start)
         if hide:
@@ -472,9 +546,20 @@ def main() -> int:
 
     root = tk.Tk()
     root.title("SampOptimLauncher — SA-MP")
-    root.geometry("1020x680")
-    root.minsize(860, 560)
-    root.configure(bg="#1b1e26")
+    root.geometry("1060x700")
+    root.minsize(880, 580)
+    root.configure(bg="#171a21")
+
+    # Иконка окна (resources/icon.ico; есть не всегда — не критично).
+    try:
+        from .paths import app_dir as _app_dir
+        icon = _app_dir() / "resources" / "icon.ico"
+        if not icon.is_file():
+            icon = Path(__file__).resolve().parent.parent / "resources" / "icon.ico"
+        if icon.is_file():
+            root.iconbitmap(str(icon))
+    except Exception:
+        pass
 
     style = ttk.Style(root)
     apply_theme(style)

@@ -92,6 +92,22 @@ class OptimizeTab:
                       wraplength=330).pack(anchor="w", padx=24)
             self.flags[key] = var
 
+        # Отклик и оверлей — не зависят от пресета, поэтому без _on_flag.
+        self.stable_input_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(perf, text="Ровный отклик (без дрожания)",
+                        variable=self.stable_input_var).pack(
+            anchor="w", padx=10, pady=(10, 2))
+        ttk.Label(
+            perf,
+            text="Убирает 14-мс «двойной кадр» движка: при лимите FPS "
+                 "кадры идут ровно, отклик не дёргается",
+            style="Dim.TLabel", wraplength=330,
+        ).pack(anchor="w", padx=24)
+        self.fps_overlay_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(perf, text="Показывать FPS и время кадра в игре",
+                        variable=self.fps_overlay_var).pack(
+            anchor="w", padx=10, pady=2)
+
         # -- Правая колонка: красота --------------------------------------
         beauty = ttk.Labelframe(body, text="Красота")
         beauty.pack(side="left", fill="both", expand=True, padx=(6, 0))
@@ -133,11 +149,11 @@ class OptimizeTab:
 
         ttk.Label(
             beauty,
-            text="Лимит FPS пишется в samp.cfg клиента SA-MP.\n"
-                 "Остальные настройки применяются в игре скриптом "
-                 "sampoptim.lua: меняете ползунок — включите «Применить», "
-                 "игра подхватит конфиг через пару секунд "
-                 "(без перезапуска).",
+            text="Лимит FPS применяется в SA-MP (samp.cfg) и в игре "
+                 "скриптом sampoptim.lua (кап + ровный отклик).\n"
+                 "Остальные настройки тоже применяются в игре: меняете "
+                 "ползунок — нажмите «Применить», игра подхватит конфиг "
+                 "через пару секунд (без перезапуска).",
             style="Dim.TLabel", wraplength=380, justify="left",
         ).pack(anchor="w", padx=10, pady=10)
 
@@ -174,6 +190,8 @@ class OptimizeTab:
             self.flags["shadows"].set(bool(opt.shadows))
             self.flags["postfx"].set(bool(opt.postfx))
             self.color_var.set(opt.color_filter)
+            self.stable_input_var.set(bool(opt.stable_input))
+            self.fps_overlay_var.set(bool(opt.fps_overlay))
             self.fps_var.set(FPS_TITLES.get(int(opt.fps_limit), "60"))
             idx = self._preset_index(opt.preset)
             self.preset_var.set(PRESET_TITLES[idx][1])
@@ -188,6 +206,8 @@ class OptimizeTab:
         opt.shadows = bool(self.flags["shadows"].get())
         opt.postfx = bool(self.flags["postfx"].get())
         opt.color_filter = self.color_var.get()
+        opt.stable_input = bool(self.stable_input_var.get())
+        opt.fps_overlay = bool(self.fps_overlay_var.get())
         fps_text = self.fps_var.get()
         for value, title in FPS_TITLES.items():
             if title == fps_text:
