@@ -30,7 +30,31 @@ jobs:
 
       - name: Юнит-тесты
         shell: bash
-        run: python -m pytest -m "not slow" -q 2>&1 | tee "pytest-${{ matrix.os }}.log"
+        run: python -m pytest -m "not slow" -q --junitxml="pytest.xml" 2>&1 | tee "pytest-${{ matrix.os }}.log"
+
+      - name: Ошибки тестов в аннотации
+        if: failure()
+        shell: bash
+        run: |
+          python - <<'PYEOF'
+          import sys
+          import xml.etree.ElementTree as ET
+          try:
+              tree = ET.parse("pytest.xml")
+          except Exception as exc:
+              print(f"::error::тесты упали, но pytest.xml не прочитан: {exc}")
+              sys.exit(0)
+          count = 0
+          for case in tree.iter("testcase"):
+              for child in case:
+                  if child.tag in ("failure", "error"):
+                      count += 1
+                      msg = (child.get("message") or "").replace("\n", " ")[:500]
+                      name = f"{case.get('classname', '')}::{case.get('name', '')}"
+                      print(f"::error title={name}::{msg}")
+          if count == 0:
+              print("::error::pytest упал, но failure-записей в xml нет")
+          PYEOF
 
       - name: Лог тестов (артефакт при падении)
         if: failure()
