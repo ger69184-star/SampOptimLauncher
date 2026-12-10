@@ -287,6 +287,10 @@ class SampQuerier:
                 data, _ = sock.recvfrom(4096)
             except TimeoutError as exc:
                 raise QueryTimeout(f"{addr}:{port} не ответил") from exc
+            except ConnectionResetError as exc:
+                # Windows: ICMP «порт недоступен» приходит как сброс UDP
+                # (WSAECONNRESET/10054) — трактуем как отсутствие ответа.
+                raise QueryTimeout(f"{addr}:{port} не ответил") from exc
             except OSError as exc:
                 raise QueryError(str(exc)) from exc
         return data

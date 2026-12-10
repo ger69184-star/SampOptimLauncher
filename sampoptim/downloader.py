@@ -59,14 +59,15 @@ def download_file(
         total = 0
 
     written = 0
+    cancelled = False
     try:
         with open(part, "wb") as handle:
             while True:
                 if cancel_event is not None and cancel_event.is_set():
-                    part.unlink(missing_ok=True)
-                    if message:
-                        message("Загрузка отменена")
-                    return DownloadResult(path=dest, bytes_written=0, cancelled=True)
+                    # Файл пока открыт: на Windows нельзя удалять его в этом
+                    # блоке (WinError 32) — выходим и удаляем после закрытия.
+                    cancelled = True
+                    break
                 try:
                     chunk = response.read(chunk_size)
                 except OSError as exc:
@@ -77,6 +78,11 @@ def download_file(
                 written += len(chunk)
                 if progress:
                     progress(written, total)
+        if cancelled:
+            part.unlink(missing_ok=True)
+            if message:
+                message("Загрузка отменена")
+            return DownloadResult(path=dest, bytes_written=0, cancelled=True)
     except BaseException:
         # Сбой посередине: обрывок НЕ превращаем в «успешный» файл.
         part.unlink(missing_ok=True)
