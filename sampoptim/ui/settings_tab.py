@@ -1,0 +1,233 @@
+"""Вкладка «Настройки»: путь к игре, ник, поведение, удаление."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from ..paths import data_dir, find_game_dir, is_game_dir
+
+if TYPE_CHECKING:
+    from ..app import LauncherApp
+
+
+class SettingsTab:
+    def __init__(self, app: LauncherApp, parent: Any) -> None:
+        self.app = app
+        self.frame = parent
+        self._build()
+        self.load_from_settings()
+
+    # ------------------------------------------------------------------ UI
+
+    def _build(self) -> None:
+        tk = self.app.tk
+        ttk = self.app.ttk
+
+        box = ttk.Frame(self.frame)
+        box.pack(fill="x", padx=14, pady=12)
+
+        # Путь к игре
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=6)
+        ttk.Label(row, text="Каталог GTA SA + SA-MP:", width=26, anchor="w").pack(side="left")
+        self.game_var = tk.StringVar()
+        ttk.Entry(row, textvariable=self.game_var, width=52).pack(side="left", padx=6)
+        ttk.Button(row, text="Обзор…", command=self.browse_game).pack(side="left")
+        ttk.Button(row, text="Автопоиск", command=self.autodetect_game).pack(side="left", padx=4)
+        self.game_status = ttk.Label(box, text="", style="Dim.TLabel")
+        self.game_status.pack(anchor="w")
+
+        # Ник
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=6)
+        ttk.Label(row, text="Ник в игре:", width=26, anchor="w").pack(side="left")
+        self.nick_var = tk.StringVar()
+        ttk.Entry(row, textvariable=self.nick_var, width=24).pack(side="left", padx=6)
+        ttk.Label(row, text="передаётся в samp.exe как -n",
+                  style="Dim.TLabel").pack(side="left")
+
+        # Поведение
+        group = ttk.Labelframe(box, text="Поведение лаунчера")
+        group.pack(fill="x", pady=(10, 4))
+        self.hide_var = tk.BooleanVar(value=True)
+        self.autorefresh_var = tk.BooleanVar(value=True)
+        self.lowpri_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            group, text="Прятать лаунчер при запуске игры и показывать после выхода",
+            variable=self.hide_var,
+        ).pack(anchor="w", padx=10, pady=3)
+        ttk.Checkbutton(
+            group, text="Автоматически обновлять список серверов",
+            variable=self.autorefresh_var,
+        ).pack(anchor="w", padx=10, pady=3)
+        ttk.Checkbutton(
+            group, text="Низкий приоритет процесса в фоне (меньше грузит ПК)",
+            variable=self.lowpri_var,
+        ).pack(anchor="w", padx=10, pady=3)
+
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=4)
+        ttk.Label(row, text="Обновлять список каждые (сек):", width=26,
+                  anchor="w").pack(side="left")
+        self.interval_var = tk.IntVar(value=60)
+        spin = ttk.Spinbox(row, from_=15, to=3600, textvariable=self.interval_var,
+                           width=8)
+        spin.pack(side="left", padx=6)
+
+        # Данные и удаление
+        group2 = ttk.Labelframe(box, text="Данные и удаление")
+        group2.pack(fill="x", pady=(10, 4))
+        btns = ttk.Frame(group2)
+        btns.pack(fill="x", padx=10, pady=6)
+        ttk.Button(btns, text="Открыть папку данных",
+                   command=self.open_data_dir).pack(side="left")
+        ttk.Button(btns, text="Очистить кэш серверов",
+                   command=self.clear_cache).pack(side="left", padx=8)
+        ttk.Button(btns, text="Удалить моды из игры",
+                   command=self.uninstall_mods).pack(side="left", padx=8)
+        ttk.Button(btns, text="Полное удаление лаунчера",
+                   style="Danger.TButton",
+                   command=self.full_uninstall).pack(side="right")
+        ttk.Label(
+            group2,
+            text="«Полное удаление» сначала убирает установленные моды и данные, "
+                 "затем удаляет саму программу при выходе.",
+            style="Dim.TLabel", wraplength=560,
+        ).pack(anchor="w", padx=10, pady=(0, 8))
+
+        # О приложении
+        ttk.Label(
+            box,
+            text="SampOptimLauncher — браузер серверов, менеджер модов "
+                 "(MoonLoader, CLEO, фиксы) и гибкая оптимизация GTA SA. "
+                 "Не связан с Rockstar Games и SA-MP.",
+            style="Dim.TLabel", wraplength=560,
+        ).pack(anchor="w", pady=(12, 0))
+
+        save_row = ttk.Frame(box)
+        save_row.pack(fill="x", pady=(14, 0))
+        ttk.Button(save_row, text="💾 Сохранить настройки", style="Accent.TButton",
+                   command=self.save).pack(side="left")
+        self.status = ttk.Label(save_row, text="", style="Dim.TLabel")
+        self.status.pack(side="left", padx=10)
+
+    # ------------------------------------------------------------ состояние
+
+    def load_from_settings(self) -> None:
+        s = self.app.store.settings
+        self.game_var.set(s.game_dir)
+        self.nick_var.set(s.nickname)
+        self.hide_var.set(bool(s.hide_on_game_start))
+        self.autorefresh_var.set(bool(s.auto_refresh_servers))
+        self.lowpri_var.set(bool(s.low_priority_when_idle))
+        self.interval_var.set(int(s.refresh_interval))
+        self._update_game_status()
+
+    def _update_game_status(self) -> None:
+        path = self.game_var.get().strip()
+        if not path:
+            self.game_status.configure(text="Путь не задан — нажмите «Автопоиск»")
+        elif is_game_dir(path):
+            self.game_status.configure(text="✓ Каталог корректен (gta_sa.exe + samp.exe найдены)")
+        else:
+            self.game_status.configure(
+                text="✗ В каталоге нет gta_sa.exe и samp.exe одновременно")
+
+    def browse_game(self) -> None:
+        directory = self.app.ask_directory("Выберите каталог GTA San Andreas")
+        if directory:
+            self.game_var.set(directory)
+            self._update_game_status()
+
+    def autodetect_game(self) -> None:
+        found = find_game_dir()
+        if found:
+            self.game_var.set(str(found))
+            self._update_game_status()
+            self.status.configure(text="Игра найдена автоматически")
+        else:
+            self.status.configure(text="Автопоиск не нашёл игру — укажите вручную")
+        self._update_game_status()
+
+    def save(self) -> None:
+        s = self.app.store.settings
+        s.game_dir = self.game_var.get().strip()
+        s.nickname = self.nick_var.get().strip() or "Player"
+        s.hide_on_game_start = bool(self.hide_var.get())
+        s.auto_refresh_servers = bool(self.autorefresh_var.get())
+        s.low_priority_when_idle = bool(self.lowpri_var.get())
+        try:
+            s.refresh_interval = int(self.interval_var.get())
+        except Exception:
+            s.refresh_interval = 60
+        self.app.store.save()
+        self.status.configure(text="✓ Сохранено")
+        self.app.set_status("Настройки сохранены")
+        self._update_game_status()
+        self.app.on_settings_saved()
+
+    # ------------------------------------------------------------- действия
+
+    def open_data_dir(self) -> None:
+        path = data_dir()
+        self.app.open_path(path)
+
+    def clear_cache(self) -> None:
+        from ..paths import cache_dir
+        removed = 0
+        for file in cache_dir().glob("*"):
+            try:
+                file.unlink()
+                removed += 1
+            except OSError:
+                pass
+        self.status.configure(text=f"Кэш очищен ({removed})")
+
+    def uninstall_mods(self) -> None:
+        game_dir = self.app.game_dir()
+        if game_dir is None:
+            self.app.set_status("Путь к игре не задан")
+            return
+        if not self.app.ask_yes_no(
+            "Удаление модов",
+            "Удалить все моды, установленные лаунчером, из игры?\n"
+            "(оригинальные файлы будут восстановлены)",
+        ):
+            return
+        from ..installer import InstallManager
+        from ..paths import data_dir as _data
+
+        manager = InstallManager(game_dir, self.app.catalog,
+                                 manifest_path=_data() / "installed.json")
+
+        def work() -> list:
+            return manager.uninstall_all(
+                message=lambda m: self.app.runner.post(self.app.set_status, m))
+
+        def done(reports: list) -> None:
+            total = sum(getattr(r, "files", 0) for r in reports)
+            self.status.configure(text=f"Удалено компонентов: {len(reports)}, файлов: {total}")
+            self.app.set_status("Моды удалены из игры")
+            if self.app.mods_tab is not None:
+                self.app.mods_tab.refresh_components()
+
+        self.app.runner.submit(work, on_done=done,
+                               on_error=lambda e: self.app.set_status(str(e)),
+                               name="uninstall-all")
+
+    def full_uninstall(self) -> None:
+        if not self.app.ask_yes_no(
+            "Полное удаление",
+            "Удалить моды, все данные лаунчера и саму программу?\n\n"
+            "Действие необратимо.",
+        ):
+            return
+        from ..uninstaller import start_full_uninstall
+
+        game_dir = self.app.game_dir()
+        error = start_full_uninstall(game_dir, self.app.catalog)
+        if error:
+            self.app.show_error("Удаление", error)
+            return
+        self.app.set_status("Удаление запущено — лаунчер закроется…")
+        self.app.quit_after_uninstall()

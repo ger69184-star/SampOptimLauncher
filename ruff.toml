@@ -1,0 +1,16 @@
+# Конфигурация Ruff для SampOptimLauncher.
+line-length = 110
+target-version = "py311"
+extend-exclude = [".venv", "build", "dist"]
+
+[lint]
+# Ядро: ошибки, предупреждения, стиль импортов, типы (bugbear).
+select = ["E", "F", "W", "B", "UP", "I"]
+ignore = [
+    # В Tk-коде перехват исключений намеренный (см. комментарии в местах).
+    "B904",
+]
+
+[lint.per-file-ignores]
+# Тесты: генераторы исключений и динамические подмены — это норма.
+"tests/*" = ["B017", "B011"]

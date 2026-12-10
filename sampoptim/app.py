@@ -1,0 +1,512 @@
+"""Главное окно лаунчера: вкладки, статус, запуск игры, скрытие/показ."""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .catalog import Catalog
+from .config import ConfigStore
+from .game import (
+    GameWatcher,
+    launch_game,
+    pop_show_request,
+    request_show,
+    set_idle_priority,
+)
+from .query import ServerInfo
+from .ui.runner import JobRunner
+from .ui.theme import apply_theme
+
+SHOW_TICK_MS = 1000
+MEMORY_TICK_MS = 5000
+
+
+class TkDialogs:
+    """Реальные диалоги Tk (подменяются в тестах)."""
+
+    def __init__(self, tk: Any) -> None:
+        self._tk = tk
+
+    def ask_string(self, title: str, prompt: str, initialvalue: str = "") -> str | None:
+        from tkinter import simpledialog
+        return simpledialog.askstring(title, prompt, initialvalue=initialvalue,
+                                      parent=None)
+
+    def ask_yes_no(self, title: str, message: str) -> bool:
+        from tkinter import messagebox
+        return bool(messagebox.askyesno(title, message))
+
+    def show_error(self, title: str, message: str) -> None:
+        from tkinter import messagebox
+        messagebox.showerror(title, message)
+
+    def show_info(self, title: str, message: str) -> None:
+        from tkinter import messagebox
+        messagebox.showinfo(title, message)
+
+    def ask_directory(self, title: str) -> str | None:
+        from tkinter import filedialog
+        return filedialog.askdirectory(title=title) or None
+
+
+class LauncherApp:
+    """Сборка интерфейса и вся коммуникация между вкладками."""
+
+    def __init__(
+        self,
+        root: Any,
+        tk: Any,
+        ttk: Any,
+        store: ConfigStore,
+        catalog: Catalog,
+        dialogs: Any | None = None,
+    ) -> None:
+        self.root = root
+        self.tk = tk
+        self.ttk = ttk
+        self.store = store
+        self.catalog = catalog
+        self.dialogs = dialogs or TkDialogs(tk)
+        self.runner = JobRunner(root)
+        self.mods_tab: Any = None
+        self.servers_tab: Any = None
+        self.optimize_tab: Any = None
+        self.settings_tab: Any = None
+        self._game_watcher: GameWatcher | None = None
+        self._auto_refresh_job: str | None = None
+        self._closing = False
+
+        self._build_ui()
+        self._start_timers()
+        self.set_status("Готово. Выберите сервер или настройте оптимизацию.")
+
+    # ------------------------------------------------------------- сборка UI
+
+    def _build_ui(self) -> None:
+        _tk, ttk = self.tk, self.ttk
+
+        header = ttk.Frame(self.root)
+        header.pack(fill="x")
+        ttk.Label(header, text="SampOptim", style="Title.TLabel").pack(
+            side="left", padx=(12, 4), pady=8)
+        ttk.Label(header, text=f"v{__version__} · SA-MP лаунчер",
+                  style="Dim.TLabel").pack(side="left", pady=10)
+        self.mem_label = ttk.Label(header, text="", style="Dim.TLabel")
+        self.mem_label.pack(side="right", padx=12)
+
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=6, pady=(0, 4))
+
+        servers_frame = ttk.Frame(self.notebook)
+        mods_frame = ttk.Frame(self.notebook)
+        optimize_frame = ttk.Frame(self.notebook)
+        settings_frame = ttk.Frame(self.notebook)
+        self.notebook.add(servers_frame, text="  Серверы  ")
+        self.notebook.add(mods_frame, text="  Моды  ")
+        self.notebook.add(optimize_frame, text="  Оптимизация  ")
+        self.notebook.add(settings_frame, text="  Настройки  ")
+
+        # Вкладки импортируем здесь, чтобы тесты могли подменить tkinter.
+        from .ui.mods_tab import ModsTab
+        from .ui.optimize_tab import OptimizeTab
+        from .ui.servers_tab import ServersTab
+        from .ui.settings_tab import SettingsTab
+
+        self.servers_tab = ServersTab(self, servers_frame)
+        self.mods_tab = ModsTab(self, mods_frame)
+        self.optimize_tab = OptimizeTab(self, optimize_frame)
+        self.settings_tab = SettingsTab(self, settings_frame)
+
+        status_bar = ttk.Frame(self.root)
+        status_bar.pack(fill="x", side="bottom")
+        self.status_label = ttk.Label(status_bar, text="", anchor="w",
+                                      style="Dim.TLabel")
+        self.status_label.pack(fill="x", padx=10, pady=4)
+
+        try:
+            self.root.protocol("WM_DELETE_WINDOW", self.on_close)
+        except Exception:
+            pass
+
+    # --------------------------------------------------------------- таймеры
+
+    def _start_timers(self) -> None:
+        self._after(SHOW_TICK_MS, self._tick_show_request)
+        self._after(MEMORY_TICK_MS, self._tick_memory)
+
+    def _after(self, ms: int, callback: Callable[[], None]) -> None:
+        try:
+            self.root.after(ms, callback)
+        except Exception:
+            pass
+
+    def _tick_show_request(self) -> None:
+        if self._closing:
+            return
+        if pop_show_request():
+            self.show_window("Запрошен показ окна (второй запуск лаунчера)")
+        self._after(SHOW_TICK_MS, self._tick_show_request)
+
+    def _tick_memory(self) -> None:
+        if self._closing:
+            return
+        from .game import current_memory_mb
+        mb = current_memory_mb()
+        if mb:
+            try:
+                self.mem_label.configure(text=f"Память лаунчера: {mb:.0f} МБ")
+            except Exception:
+                pass
+        self._after(MEMORY_TICK_MS, self._tick_memory)
+
+    def schedule_auto_refresh(self) -> None:
+        settings = self.store.settings
+        if not settings.auto_refresh_servers:
+            return
+        delay = max(15, int(settings.refresh_interval)) * 1000
+
+        def tick() -> None:
+            self._auto_refresh_job = None
+            if self._closing or not self.store.settings.auto_refresh_servers:
+                return
+            if self.is_visible() and self.servers_tab is not None:
+                if self.servers_tab.src_var.get() == "internet" and not self.servers_tab._refreshing:
+                    self.servers_tab.refresh()
+            self.schedule_auto_refresh()
+
+        self._auto_refresh_job = "pending"
+        self._after(delay, tick)
+
+    # -------------------------------------------------------- служебные API
+
+    def set_status(self, text: str) -> None:
+        try:
+            self.status_label.configure(text=text)
+        except Exception:
+            pass
+
+    def is_visible(self) -> bool:
+        try:
+            return self.root.state() != "withdrawn"
+        except Exception:
+            return True
+
+    def show_window(self, message: str = "") -> None:
+        try:
+            self.root.deiconify()
+            self.root.lift()
+            self.root.focus_force()
+        except Exception:
+            pass
+        set_idle_priority(False)
+        if message:
+            self.set_status(message)
+
+    def hide_window(self) -> None:
+        try:
+            self.root.withdraw()
+        except Exception:
+            pass
+
+    def game_dir(self) -> Path | None:
+        raw = (self.store.settings.game_dir or "").strip()
+        if not raw:
+            return None
+        from .paths import is_game_dir
+        path = Path(raw)
+        if is_game_dir(path):
+            return path
+        return None
+
+    def on_settings_saved(self) -> None:
+        if self.mods_tab is not None:
+            self.mods_tab.refresh_components()
+        if self.store.settings.auto_refresh_servers:
+            self.schedule_auto_refresh()
+
+    def refresh_mods_status(self) -> None:
+        if self.mods_tab is not None:
+            self.mods_tab.refresh_components()
+        if self.optimize_tab is not None:
+            self.optimize_tab.status.configure(
+                text=self.optimize_tab.status_from_disk())
+
+    # -------------------------------------------------------------- диалоги
+
+    def ask_string(self, title: str, prompt: str, initialvalue: str = "") -> str | None:
+        return self.dialogs.ask_string(title, prompt, initialvalue)
+
+    def ask_yes_no(self, title: str, message: str) -> bool:
+        return bool(self.dialogs.ask_yes_no(title, message))
+
+    def show_error(self, title: str, message: str) -> None:
+        self.dialogs.show_error(title, message)
+
+    def show_info(self, title: str, message: str) -> None:
+        self.dialogs.show_info(title, message)
+
+    def ask_directory(self, title: str) -> str | None:
+        return self.dialogs.ask_directory(title)
+
+    def open_path(self, path: Path) -> None:
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(path))  # noqa: S606
+            elif sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(["open", str(path)])
+            else:
+                import subprocess
+                subprocess.Popen(["xdg-open", str(path)])
+        except OSError:
+            self.set_status(f"Не удалось открыть: {path}")
+
+    # -------------------------------------------------------- подключение
+
+    def connect_to_server(self, info: ServerInfo, password: str | None = None) -> None:
+        game_dir = self.game_dir()
+        if game_dir is None:
+            self.set_status("Сначала укажите путь к GTA SA в настройках")
+            if self.notebook is not None:
+                try:
+                    self.notebook.select(3)
+                except Exception:
+                    pass
+            return
+
+        if info.password and password is None:
+            password = self.ask_string(
+                "Сервер с паролем",
+                f"Введите пароль для {info.hostname or info.address}:",
+            )
+            if password is None:
+                return
+
+        # Сохраняем историю и «недавние».
+        settings = self.store.settings
+        settings.history = _add_history(settings.history, info)
+        settings.last_servers = _add_history(settings.last_servers, info, limit=20)
+        self.store.save()
+
+        hide = bool(settings.hide_on_game_start)
+        if hide:
+            self.hide_window()
+            if settings.low_priority_when_idle:
+                set_idle_priority(True)
+        self.set_status(f"Запуск: {info.hostname or info.address}…")
+
+        def work() -> Any:
+            return launch_game(game_dir, info, settings.nickname, password or "")
+
+        def done(_proc: Any) -> None:
+            self.set_status("Игра запущена. Лаунчер скрыт — вернётся после выхода из игры.")
+            self._start_watcher()
+
+        def error(exc: BaseException) -> None:
+            if hide:
+                self.show_window()
+            self.set_status(f"Не удалось запустить: {exc}")
+            self.show_error("Ошибка запуска", str(exc))
+
+        self.runner.submit(work, on_done=done, on_error=error, name="launch")
+
+    def _start_watcher(self) -> None:
+        if self._game_watcher is not None:
+            self._game_watcher.stop()
+
+        def on_exited() -> None:
+            # Колбэк из фонового потока — возвращаем в Tk.
+            self.runner.post(self._on_game_exited)
+
+        self._game_watcher = GameWatcher(on_exited)
+        self._game_watcher.start()
+
+    def _on_game_exited(self) -> None:
+        self._game_watcher = None
+        set_idle_priority(False)
+        if self.store.settings.hide_on_game_start:
+            self.show_window("Игра закрыта — лаунчер снова виден")
+        else:
+            self.set_status("Игра закрыта")
+
+    def launch_singleplayer(self) -> None:
+        """Запуск GTA без сервера (для отладки)."""
+        game_dir = self.game_dir()
+        if game_dir is None:
+            self.set_status("Путь к игре не задан")
+            return
+        settings = self.store.settings
+        if settings.hide_on_game_start:
+            self.hide_window()
+            if settings.low_priority_when_idle:
+                set_idle_priority(True)
+
+        def work() -> Any:
+            return launch_game(game_dir, None, settings.nickname)
+
+        def done(_proc: Any) -> None:
+            self.set_status("Игра запущена")
+            self._start_watcher()
+
+        def error(exc: BaseException) -> None:
+            self.show_window()
+            self.set_status(f"Ошибка: {exc}")
+
+        self.runner.submit(work, on_done=done, on_error=error, name="launch-sp")
+
+    # ------------------------------------------------------------ закрытие
+
+    def on_close(self) -> None:
+        self.quit_after_uninstall()
+
+    def quit_after_uninstall(self) -> None:
+        self._closing = True
+        try:
+            self.runner.shutdown()
+            if self._game_watcher is not None:
+                self._game_watcher.stop()
+        except Exception:
+            pass
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def pump_for_tests(self) -> int:
+        """Только для тестов: разбор очереди колбэков."""
+        return self.runner.pump()
+
+
+def _add_history(history: list[dict], info: ServerInfo, limit: int = 50) -> list[dict]:
+    data = info.to_dict()
+    key = info.key
+    result = [h for h in history
+              if f"{h.get('ip', '')}:{h.get('port', 7777)}".lower() != key]
+    result.insert(0, data)
+    return result[:limit]
+
+
+# ---------------------------------------------------------------------------
+# Точка входа
+# ---------------------------------------------------------------------------
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+            if handle:
+                kernel32.CloseHandle(handle)
+                return True
+            return False
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+    except Exception:
+        return False
+
+
+def _acquire_single_instance() -> bool:
+    """True — можно продолжать; False — другой экземпляр уже работает."""
+    from .paths import data_dir
+    lock = data_dir() / "instance.lock"
+    try:
+        old_pid = int(lock.read_text(encoding="utf-8").strip() or "0")
+    except (OSError, ValueError):
+        old_pid = 0
+    if old_pid and old_pid != os.getpid() and _pid_alive(old_pid):
+        request_show()
+        return False
+    try:
+        lock.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    return True
+
+
+def _run_cli_uninstall() -> int:
+    """Режим ``--uninstall``: удалить моды, данные и сам лаунчер (CLI)."""
+    from .catalog import Catalog, CatalogError
+    from .paths import find_game_dir
+    from .uninstaller import start_full_uninstall
+
+    try:
+        catalog = Catalog.load()
+    except (CatalogError, OSError):
+        catalog = Catalog.from_dict({})
+    error = start_full_uninstall(find_game_dir(), catalog)
+    if error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main() -> int:
+    """Инициализация и запуск главного цикла Tk."""
+    if "--uninstall" in sys.argv[1:]:
+        return _run_cli_uninstall()
+    if not _acquire_single_instance():
+        return 0
+
+    try:
+        import tkinter as tk
+        from tkinter import ttk
+    except ImportError:
+        print("Для запуска лаунчера нужен Python с tkinter.", file=sys.stderr)
+        return 1
+
+    from .paths import config_path  # noqa: F401  (проверка доступности данных)
+
+    root = tk.Tk()
+    root.title("SampOptimLauncher — SA-MP")
+    root.geometry("1020x680")
+    root.minsize(860, 560)
+    root.configure(bg="#1b1e26")
+
+    style = ttk.Style(root)
+    apply_theme(style)
+
+    store = ConfigStore()
+    try:
+        catalog = Catalog.load()
+    except Exception as exc:  # noqa: BLE001
+        from tkinter import messagebox
+        messagebox.showerror("Каталог", f"Не удалось загрузить каталог модов:\n{exc}")
+        return 1
+
+    app = LauncherApp(root, tk, ttk, store, catalog)
+
+    # Первая закачка списка — сразу после старта (если включено).
+    if store.settings.auto_refresh_servers:
+        app.servers_tab.refresh()
+
+    # Регистрация в списке установленных программ (для установленной копии).
+    from .uninstaller import install_uninstall_entry
+    install_uninstall_entry()
+
+    # Низкий приоритет в фоне, если включено.
+    if store.settings.low_priority_when_idle:
+        set_idle_priority(True)
+
+    root.mainloop()
+
+    # Убираем запись экземпляра.
+    try:
+        from .paths import data_dir
+        (data_dir() / "instance.lock").unlink(missing_ok=True)
+    except OSError:
+        pass
+    return 0

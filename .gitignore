@@ -1,0 +1,22 @@
+# Окружение и кэши
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Сборка PyInstaller / установщика
+build/
+dist/
+
+# Данные приложения (переносной режим)
+data/
+portable.flag
+
+# Редакторы / ОС
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store

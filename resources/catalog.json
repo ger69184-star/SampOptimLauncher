@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "id": "asi-loader",
+      "name": "ASI Loader (Silent's)",
+      "description": "Загрузчик ASI-плагинов. Нужен для MoonLoader, CLEO и других модов. Обновляет vorbisFile.dll / vorbisHooked.dll (с бэкапом оригиналов).",
+      "category": "core",
+      "kind": "github_zip",
+      "repo": "ins1x/samp-essentials",
+      "ref": "main",
+      "size_hint": "~120 КБ",
+      "requires": [],
+      "install": {
+        "strip_top": true,
+        "entries": [
+          {"from": "vorbisFile.dll", "to": "vorbisFile.dll"},
+          {"from": "vorbisHooked.dll", "to": "vorbisHooked.dll"},
+          {"from": "scripts/global.ini", "to": "scripts/global.ini"},
+          {"from": "scripts/settings.ini", "to": "scripts/gta_sa/settings.ini"}
+        ]
+      }
+    },
+    {
+      "id": "moonloader",
+      "name": "MoonLoader + LuaJIT",
+      "description": "Скриптовый движок для GTA SA: Lua-моды, оптимизация, меню в игре. Требует ASI Loader. Ставит MoonLoader.asi, lua51.dll и папку moonloader.",
+      "category": "core",
+      "kind": "github_zip",
+      "repo": "ins1x/samp-essentials",
+      "ref": "main",
+      "size_hint": "~2 МБ",
+      "requires": ["asi-loader"],
+      "install": {
+        "strip_top": true,
+        "entries": [
+          {"from": "MoonLoader.asi", "to": "MoonLoader.asi"},
+          {"from": "lua51.dll", "to": "lua51.dll"},
+          {
+            "from": "moonloader",
+            "to": "moonloader",
+            "exclude": ["(for developers)", "luarocks", "luajit", "lib", "resource"],
+            "overwrite": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "sampfuncs",
+      "name": "SAMPFUNCS",
+      "description": "Плагин с расширенным API для скриптов. Нужен для продвинутых модов и фиксов (например, akacross/fixes).",
+      "category": "core",
+      "kind": "github_zip",
+      "repo": "ins1x/samp-essentials",
+      "ref": "main",
+      "size_hint": "~1.7 МБ",
+      "requires": ["asi-loader"],
+      "install": {
+        "strip_top": true,
+        "entries": [{"from": "SAMPFUNCS.asi", "to": "SAMPFUNCS.asi"}]
+      }
+    },
+    {
+      "id": "cleo",
+      "name": "CLEO 4 + плагины",
+      "description": "Классическая библиотека CLEO: тысячи готовых скриптов (.cs). Опционально.",
+      "category": "core",
+      "kind": "github_zip",
+      "repo": "ins1x/samp-essentials",
+      "ref": "main",
+      "size_hint": "~1.5 МБ",
+      "requires": ["asi-loader"],
+      "install": {
+        "strip_top": true,
+        "entries": [
+          {"from": "cleo.asi", "to": "cleo.asi"},
+          {"from": "CLEO", "to": "CLEO", "exclude": ["(for developers)"]}
+        ]
+      }
+    },
+    {
+      "id": "modloader",
+      "name": "Mod Loader",
+      "description": "Менеджер модов в игре: установка/удаление модов без правки gta3.img.",
+      "category": "core",
+      "kind": "github_zip",
+      "repo": "ins1x/samp-essentials",
+      "ref": "main",
+      "size_hint": "~1.5 МБ",
+      "requires": ["asi-loader"],
+      "install": {
+        "strip_top": true,
+        "entries": [
+          {"from": "modloader.asi", "to": "modloader.asi"},
+          {"from": "modloader", "to": "modloader"}
+        ]
+      }
+    },
+    {
+      "id": "fixes",
+      "name": "Fixes: фиксы багов и FPS (akacross)",
+      "description": "Исправления крашей, багов и лагов GTA SA под SA-MP: чинит тайминги при высоком FPS, кэш текста SA-MP, пулы памяти и многое другое. Требует MoonLoader и SAMPFUNCS.",
+      "category": "fixes",
+      "kind": "github_tag_zip",
+      "repo": "akacross/fixes",
+      "tag": "",
+      "size_hint": "~700 КБ",
+      "requires": ["moonloader", "sampfuncs"],
+      "install": {
+        "strip_top": true,
+        "entries": [
+          {"from": "fixes.lua", "to": "moonloader/fixes.lua"},
+          {
+            "from": "lib",
+            "to": "moonloader/lib",
+            "exclude": ["fixes/native", "fixes/test", "signature_scanner/test", "signature_scanner/tools"]
+          }
+        ]
+      }
+    },
+    {
+      "id": "sampoptim",
+      "name": "SampOptim: оптимизация и красота",
+      "description": "Lua-скрипт лаунчера: дальность прорисовки, частицы, тени, пост-обработка, облака, вода, ночное освещение — всё регулируется в меню лаунчера и применяется в игре.",
+      "category": "optimization",
+      "kind": "bundled",
+      "bundle": "lua/sampoptim.lua",
+      "size_hint": "в комплекте",
+      "requires": ["moonloader"],
+      "install": {
+        "strip_top": false,
+        "entries": [{"from": "sampoptim.lua", "to": "moonloader/sampoptim.lua"}]
+      }
+    }
+  ],
+  "mods": [
+    {
+      "id": "no-postfx",
+      "name": "NoPostFX (отключение пост-обработки)",
+      "description": "Полностью отключает пост-обработку (motion blur и пр.) без бага с тёмным экраном.",
+      "category": "graphics",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "uif-fixes/noPostFX.lua",
+      "target": "moonloader/noPostFX.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "clickwarp",
+      "name": "ClickWarp (ТП по карте)",
+      "description": "Телепорт по клику на карту — стандартный мод для RP-серверов.",
+      "category": "gameplay",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "absolute-play/clickwarp/clickwarp.lua",
+      "target": "moonloader/clickwarp.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "autoforward",
+      "name": "AutoForward (автопилот)",
+      "description": "Круиз-контроль в машине и авто-движение пешком.",
+      "category": "gameplay",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "autoforward/AutoForward.lua",
+      "target": "moonloader/AutoForward.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "no-game-texts",
+      "name": "NoGameTexts (убрать экран. тексты)",
+      "description": "Убирает навязчивые игровые тексты на экране.",
+      "category": "interface",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "uif-fixes/noGameTexts.lua",
+      "target": "moonloader/noGameTexts.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "friendslist",
+      "name": "FriendsList (список друзей)",
+      "description": "Удобный список друзей с уведомлениями.",
+      "category": "interface",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "friendslist/FriendsList.lua",
+      "target": "moonloader/FriendsList.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "renderobjects",
+      "name": "RenderObjects (отрисовка объектов)",
+      "description": "Управление отрисовкой объектов мира.",
+      "category": "graphics",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "renderobjects/renderobjects.lua",
+      "target": "moonloader/renderobjects.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "mini-calc",
+      "name": "MiniCalc (калькулятор)",
+      "description": "Калькулятор прямо в игре.",
+      "category": "interface",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "mini-calc/mini-calc.lua",
+      "target": "moonloader/mini-calc.lua",
+      "requires": ["moonloader"]
+    },
+    {
+      "id": "abike",
+      "name": "AutoBike (газ на велосипеде по W)",
+      "description": "На велосипеде W держит ускорение автоматически.",
+      "category": "gameplay",
+      "kind": "github_file",
+      "repo": "ins1x/moonloader-scripts",
+      "path": "arizona/Abike.lua",
+      "target": "moonloader/Abike.lua",
+      "requires": ["moonloader"]
+    }
+  ],
+  "search_repos": [
+    "ins1x/moonloader-scripts",
+    "akacross/fixes"
+  ]
+}
