@@ -149,9 +149,14 @@ jobs:
           Copy-Item "C:\Windows\System32\cmd.exe" "C:\GTA San Andreas\gta_sa.exe" -Force
           $setup = Get-ChildItem dist\SampOptimLauncher-Setup-*.exe | Select-Object -First 1
           if (-not $setup) { throw "Setup exe not found in dist/" }
+          $setupLog = Join-Path $env:RUNNER_TEMP "setup-e2e.log"
           try {
-            $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/LOG=$setupLog" -Wait -PassThru
+            if ($p.ExitCode -ne 0) {
+              $tail = ""
+              if (Test-Path $setupLog) { $tail = ((Get-Content $setupLog | Select-Object -Last 25) -join " | ") }
+              throw "Setup failed with exit code $($p.ExitCode). Setup log tail: $tail"
+            }
             if (-not (Test-Path "C:\GTA San Andreas\samp.exe")) {
               $listing = (Get-ChildItem "C:\GTA San Andreas" -Name) -join ', '
               throw "samp.exe not installed by setup. GTA dir contents: [$listing]"
