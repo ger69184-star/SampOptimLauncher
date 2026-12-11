@@ -94,7 +94,7 @@ jobs:
 
       - name: PyInstaller
         run: |
-          python -m pip install --upgrade pip pyinstaller
+          python -m pip install --upgrade pip pyinstaller pillow
           pyinstaller --noconfirm SampOptimLauncher.spec
 
       - name: Инсталлятор Inno Setup
