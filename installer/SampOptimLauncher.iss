@@ -105,36 +105,39 @@ begin
 end;
 
 function FindGtaInSteamLibraries(const SteamDir: String): String;
-{ Кастомные библиотеки Steam: steamapps\libraryfolders.vdf ("path" "D:\\Games") }
+{ Кастомные библиотеки Steam: steamapps\libraryfolders.vdf ("path" "D:\\Games").
+  Используется LoadStringsFromFile (TArrayOfString, UTF-8): уsingular
+  LoadStringFromFile вторая переменная должна быть AnsiString. }
 var
-  VdfPath, Content, Rest, Lib: String;
-  P, I, J: Integer;
+  VdfPath: String;
+  Lines: TArrayOfString;
+  Line, Lib: String;
+  I, P, Idx, J: Integer;
 begin
   Result := '';
   VdfPath := AddBackslash(SteamDir) + 'steamapps\libraryfolders.vdf';
   if not FileExists(VdfPath) then Exit;
-  if not LoadStringFromFile(VdfPath, Content) then Exit;
-  Rest := Content;
-  P := Pos('"path"', Rest);
-  while P > 0 do begin
-    I := P + 6;
-    while I <= Length(Rest) do begin
-      if Rest[I] = '"' then Break;
-      I := I + 1;
+  if not LoadStringsFromFile(VdfPath, Lines) then Exit;
+  for I := 0 to GetArrayLength(Lines) - 1 do begin
+    Line := Lines[I];
+    P := Pos('"path"', Line);
+    if P = 0 then Continue;
+    Idx := P + 6;
+    while Idx <= Length(Line) do begin
+      if Line[Idx] = '"' then Break;
+      Idx := Idx + 1;
     end;
-    if I > Length(Rest) then Exit;
-    J := I + 1;
-    while J <= Length(Rest) do begin
-      if Rest[J] = '"' then Break;
+    if Idx > Length(Line) then Continue;
+    J := Idx + 1;
+    while J <= Length(Line) do begin
+      if Line[J] = '"' then Break;
       J := J + 1;
     end;
-    if J > Length(Rest) then Exit;
-    Lib := Copy(Rest, I + 1, J - I - 1);
+    if J > Length(Line) then Continue;
+    Lib := Copy(Line, Idx + 1, J - Idx - 1);
     StringChangeEx(Lib, '\\', '\', True);
     Result := GtaInSteamRoot(Lib);
     if Result <> '' then Exit;
-    Rest := Copy(Rest, J + 1, Length(Rest));
-    P := Pos('"path"', Rest);
   end;
 end;
 
