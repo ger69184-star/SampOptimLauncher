@@ -118,16 +118,28 @@ jobs:
       - name: Smoke test exe (запуск собранного бинаря)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\SampOptimLauncher.exe" `
+          # --uninstall удаляет каталог, в котором лежит exe (self-delete .bat),
+          # поэтому запускаем КОПИЮ: иначе dist/ исчезает до upload/релиза.
+          $smokeDir = "$env:RUNNER_TEMP\sampoptim-smoke"
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          Copy-Item "dist\SampOptimLauncher.exe" $smokeDir
+          $p = Start-Process -FilePath "$smokeDir\SampOptimLauncher.exe" `
             -ArgumentList "--uninstall" -Wait -PassThru -NoNewWindow
           if ($p.ExitCode -ne 0) {
             throw "exe smoke test failed: exit code $($p.ExitCode)"
+          }
+          if (-not (Test-Path "dist\SampOptimLauncher.exe")) {
+            throw "smoke удалил артефакт dist/SampOptimLauncher.exe"
+          }
+          if (-not (Get-ChildItem "dist\SampOptimLauncher-Setup-*.exe" -ErrorAction SilentlyContinue)) {
+            throw "smoke удалил Setup exe"
           }
 
       - uses: actions/upload-artifact@v4
         with:
           name: SampOptimLauncher-windows
           path: dist/*.exe
+          if-no-files-found: error
 
       - name: GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -138,12 +150,26 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $PSNativeCommandUseErrorActionPreference = $false
           $tag = $env:GITHUB_REF_NAME
-          # gh release upload --clobber заменяет существующие ассеты:
-          # softprops/action-gh-release их пропускал и релиз оставался старым
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $tag --generate-notes
-            if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
+          $portable = "dist\SampOptimLauncher.exe"
+          $setup = (Get-ChildItem "dist\SampOptimLauncher-Setup-*.exe" -ErrorAction SilentlyContinue |
+                    Select-Object -First 1).FullName
+          if (-not (Test-Path $portable) -or -not $setup) {
+            Write-Host "::error::артефакты не найдены: portable=$(Test-Path $portable) setup=$setup"
+            exit 1
           }
-          gh release upload $tag dist/SampOptimLauncher.exe "dist/SampOptimLauncher-Setup-*.exe" --clobber
-          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $LASTEXITCODE" }
+          # gh release upload --clobber заменяет существующие ассеты
+          # (softprops/action-gh-release их пропускал).
+          $out = gh release view $tag 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $out = gh release create $tag --generate-notes 2>&1
+            if ($LASTEXITCODE -ne 0) {
+              $out | ForEach-Object { Write-Host "::error::gh release create: $_" }
+              exit 1
+            }
+          }
+          $out = gh release upload $tag $portable $setup --clobber 2>&1
+          if ($LASTEXITCODE -ne 0) {
+            $out | ForEach-Object { Write-Host "::error::gh release upload: $_" }
+            exit 1
+          }
+          Write-Host "::notice::ассеты $tag обновлены: $portable, $setup"
