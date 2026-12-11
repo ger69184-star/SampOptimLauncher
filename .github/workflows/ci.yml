@@ -101,6 +101,15 @@ jobs:
           python -m pip install --upgrade pip pyinstaller pillow
           pyinstaller --noconfirm SampOptimLauncher.spec
 
+      - name: Smoke test exe (запуск собранного бинаря)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\SampOptimLauncher.exe" `
+            -ArgumentList "--uninstall" -Wait -PassThru -NoNewWindow
+          if ($p.ExitCode -ne 0) {
+            throw "exe smoke test failed: exit code $($p.ExitCode)"
+          }
+
       - name: Инсталлятор Inno Setup
         shell: pwsh
         run: |

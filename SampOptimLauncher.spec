@@ -12,6 +12,7 @@ ROOT = Path(SPECPATH)  # noqa: F821 — переменная из PyInstaller
 datas = [
     (str(ROOT / "resources" / "catalog.json"), "resources"),
     (str(ROOT / "resources" / "lua"), "resources/lua"),
+    (str(ROOT / "resources" / "icon.ico"), "resources"),
 ]
 
 hiddenimports = [
@@ -25,7 +26,9 @@ hiddenimports = [
 ]
 
 a = Analysis(
-    [str(ROOT / "sampoptim" / "__main__.py")],
+    # Только main.py: __main__.py пакета использует относительные
+    # импорты и в frozen-исполняемом падает (нет parent package).
+    [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     binaries=[],
     datas=datas,
