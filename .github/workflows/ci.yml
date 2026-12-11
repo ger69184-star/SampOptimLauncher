@@ -143,27 +143,28 @@ jobs:
       - name: E2E установщика (SA-MP на фейковой GTA)
         shell: pwsh
         run: |
-          # Фейковая GTA: установщик лаунчера должен найти её (перебор дисков),
-          # скачать SA-MP с зеркал и тихо установить клиента в каталог игры.
+          $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force -Path "C:\GTA San Andreas" | Out-Null
           # Валидный PE вместо текста: установщик SA-MP может проверять файл
           Copy-Item "C:\Windows\System32\cmd.exe" "C:\GTA San Andreas\gta_sa.exe" -Force
-          $setup = (Get-ChildItem "dist\SampOptimLauncher-Setup-*.exe" |
-                    Select-Object -First 1).FullName
-          if (-not $setup) { throw "Setup exe не найден в dist" }
-          $p = Start-Process -FilePath $setup `
-            -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" `
-            -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            throw "установщик лаунчера завершился с кодом $($p.ExitCode)"
+          $setup = Get-ChildItem dist\SampOptimLauncher-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) { throw "Setup exe not found in dist/" }
+          try {
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode)" }
+            if (-not (Test-Path "C:\GTA San Andreas\samp.exe")) {
+              $listing = (Get-ChildItem "C:\GTA San Andreas" -Name) -join ', '
+              throw "samp.exe not installed by setup. GTA dir contents: [$listing]"
+            }
+            if (-not (Test-Path "$env:LOCALAPPDATA\Programs\SampOptimLauncher\SampOptimLauncher.exe")) {
+              throw "launcher exe missing after install"
+            }
+            Write-Host "E2E OK: samp.exe + launcher installed"
+          } catch {
+            $msg = $_.Exception.Message -replace '%','%25' -replace "`r",'%0D' -replace "`n",'%0A'
+            Write-Host "::error::E2E failed: $msg"
+            exit 1
           }
-          if (-not (Test-Path "C:\GTA San Andreas\samp.exe")) {
-            throw "E2E: SA-MP не установился в каталог фейковой GTA"
-          }
-          if (-not (Test-Path "$env:LOCALAPPDATA\Programs\SampOptimLauncher\SampOptimLauncher.exe")) {
-            throw "E2E: сам лаунчер не установился"
-          }
-          Write-Host "::notice::E2E OK: SA-MP и лаунчер установлены"
 
       - name: Smoke test exe (запуск собранного бинаря)
         shell: pwsh
