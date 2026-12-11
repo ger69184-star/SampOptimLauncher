@@ -1,5 +1,9 @@
 name: CI
 
+# Токену workflow нужны права на создание Release (softprops/gh-release).
+permissions:
+  contents: write
+
 on:
   push:
     branches: [main, "arena/*"]
