@@ -132,6 +132,12 @@ begin
     'Укажите папку игры GTA San Andreas (там, где лежит gta_sa.exe) — туда будет установлен SA-MP.',
     False, DetectGtaDir);
   GtaPage.Add('Каталог GTA San Andreas:');
+  { Тихий режим: страница не активируется, Values[0] остаётся пустым, и
+    валидация dir-страницы роняет установку («You must enter a full path», EAbort).
+    Подставляем автодетект сразу при создании. }
+  GtaPage.Values[0] := DetectGtaDir;
+  if GtaPage.Values[0] = '' then
+    GtaPage.Values[0] := 'C:\GTA San Andreas';
 end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
