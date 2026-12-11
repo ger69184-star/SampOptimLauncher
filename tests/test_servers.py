@@ -195,6 +195,14 @@ class TestSort:
         result = srv.sort_servers(data, key="ping", reverse=False)
         assert [s.hostname for s in result] == ["c", "a", "b"]
 
+    def test_sort_ping_default_reverse_best_first(self):
+        # Регресс: с reverse=True (по умолчанию из UI) «-1» и худший ping
+        # оказывались первыми. Теперь всегда: лучший первый, без данных — в конец.
+        data = [_srv("a", ping=100), _srv("b", ping=-1),
+                _srv("c", ping=30), _srv("d", ping=5)]
+        result = srv.sort_servers(data, key="ping")
+        assert [s.hostname for s in result] == ["d", "c", "a", "b"]
+
     def test_sort_name(self):
         data = [_srv("beta"), _srv("Alpha"), _srv("charlie")]
         result = srv.sort_servers(data, key="name")

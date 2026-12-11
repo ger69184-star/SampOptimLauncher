@@ -188,8 +188,10 @@ def sort_servers(servers: list[ServerInfo], key: str = "players",
                  reverse: bool = True) -> list[ServerInfo]:
     """Сортировка: players | ping | name | max | ip."""
     if key == "ping":
-        # -1 (нет данных) всегда в конец
-        return sorted(servers, key=lambda s: (s.ping < 0, s.ping), reverse=reverse)
+        # Лучший (минимальный) ping первым; -1 (нет данных) — всегда в конец.
+        # Направление reverse здесь не применяется: иначе серверы без данных
+        # и с худшим ping оказывались бы первыми.
+        return sorted(servers, key=lambda s: (s.ping < 0, s.ping))
     if key == "name":
         return sorted(servers, key=lambda s: (s.hostname or "").lower(), reverse=False)
     if key == "max":

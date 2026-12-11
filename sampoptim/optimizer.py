@@ -19,20 +19,67 @@ from .config import OptimizeSettings
 from .paths import optimizer_config_path, optimizer_script_path
 
 
+def _known_documents_dir() -> str | None:
+    """Реальный папка «Документы» через SHGetKnownFolderPath (Windows).
+
+    Обходит перенаправления OneDrive/ручные Known Folders: переменная
+    USERPROFILE\\Documents часто НЕ является папкой документов — из-за
+    этого samp.cfg (fpslimit) не находился и лимит FPS не применялся.
+    """
+    import sys
+
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", ctypes.c_uint32),
+                ("Data2", ctypes.c_uint16),
+                ("Data3", ctypes.c_uint16),
+                ("Data4", ctypes.c_uint8 * 8),
+            ]
+
+        # FOLDERID_Documents = FDD39AD0-238F-46AF-ADB4-6C85480369C7
+        folder_id = GUID(
+            0xFDD39AD0, 0x238F, 0x46AF,
+            (0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7),
+        )
+        shell32 = ctypes.windll.shell32  # type: ignore[attr-defined]
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(GUID), wintypes.DWORD,
+            wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ptr = ctypes.c_void_p()
+        hr = shell32.SHGetKnownFolderPath(
+            ctypes.byref(folder_id), 0, None, ctypes.byref(ptr))
+        if hr != 0 or not ptr.value:
+            return None
+        path = ctypes.wstring_at(ptr.value)
+        ctypes.windll.ole32.CoTaskMemFree(ptr)  # type: ignore[attr-defined]
+        return path or None
+    except Exception:
+        return None
+
+
 # Кандидаты на каталог User Files (там лежит samp.cfg с fpslimit).
 def user_files_candidates(game_dir: Path) -> list[Path]:
     game_dir = Path(game_dir)
     out: list[Path] = []
-    docs = None
     import os
     import sys
 
-    if sys.platform == "win32":
-        docs = os.environ.get("USERPROFILE")
-        if docs:
-            docs = str(Path(docs) / "Documents")
-    else:
-        docs = os.environ.get("XDG_DOCUMENTS_DIR") or str(Path.home() / "Documents")
+    docs = _known_documents_dir()
+    if not docs:
+        if sys.platform == "win32":
+            base = os.environ.get("USERPROFILE")
+            docs = str(Path(base) / "Documents") if base else None
+        else:
+            docs = os.environ.get("XDG_DOCUMENTS_DIR") or str(
+                Path.home() / "Documents")
     if docs:
         out.append(Path(docs) / "GTA San Andreas User Files")
     # Поблизости от игры (некоторые сборки).

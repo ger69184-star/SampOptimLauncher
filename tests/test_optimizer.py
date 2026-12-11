@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from sampoptim import optimizer as optimizer_mod
 from sampoptim.config import OptimizeSettings
 from sampoptim.optimizer import (
     apply_all,
@@ -118,3 +119,20 @@ class TestApplyAll:
         script.write_text("-- test", encoding="utf-8")
         report = apply_all(fake_game_dir, OptimizeSettings())
         assert report["script"] == str(script)
+
+
+class TestKnownDocuments:
+    """Регресс: Documents из Known Folders (OneDrive) ищется первым."""
+
+    def test_candidates_prepend_known_documents(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            optimizer_mod, "_known_documents_dir", lambda: "D:/OneDrive/Documents")
+        game_dir = tmp_path / "GTA San Andreas"
+        game_dir.mkdir()
+        candidates = optimizer_mod.user_files_candidates(game_dir)
+        assert candidates[0] == Path(
+            "D:/OneDrive/Documents/GTA San Andreas User Files")
+
+    def test_known_documents_none_on_posix(self):
+        # без патча на Linux Known Folders недоступны → фолбэк работает
+        assert optimizer_mod._known_documents_dir() is None

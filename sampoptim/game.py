@@ -215,6 +215,11 @@ def pop_show_request() -> bool:
 
 _priority_state = {"low": None}
 
+# Классы приоритета процессов Windows (winbase.h).
+NORMAL_PRIORITY_CLASS = 0x00000020
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000  # НЕ 0x80 — это HIGH!
+HIGH_PRIORITY_CLASS = 0x00000080
+
 
 def set_idle_priority(low: bool) -> bool:
     """Переключает приоритет текущего процесса: low=True → BELOW_NORMAL."""
@@ -232,9 +237,9 @@ def set_idle_priority(low: bool) -> bool:
         if not handle:
             return False
         if low:
-            value = 0x00000080  # BELOW_NORMAL_PRIORITY_CLASS
+            value = BELOW_NORMAL_PRIORITY_CLASS
         else:
-            value = 0x00000020  # NORMAL_PRIORITY_CLASS
+            value = NORMAL_PRIORITY_CLASS
         ok = bool(kernel32.SetPriorityClass(handle, value))
         kernel32.CloseHandle(handle)
         if ok:
@@ -255,22 +260,27 @@ _HIGH_PERF_SCHEME = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"  # Высокая п�
 _ULTIMATE_SCHEME = "e9a42b02-d5df-448d-aa00-03f14749eb61"   # Ultimate Performance
 
 
-def _run_powercfg(args: list[str]) -> str:
-    """powercfg без окна; возвращает stdout или '' при ошибке."""
+def _run_powercfg(args: list[str]) -> str | None:
+    """powercfg без окна: stdout при returncode=0, иначе None.
+
+    Судить об успехе по returncode, а не по stdout: ``powercfg /setactive``
+    молча завершается с кодом 0 — по «непустому stdout» успешное
+    переключение считалось бы ошибкой и схема не откатывалась бы.
+    """
     try:
         out = subprocess.run(
             ["powercfg", *args],
             capture_output=True, text=True, timeout=10,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        return (out.stdout or "") if out.returncode == 0 else ""
+        return (out.stdout or "") if out.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
-        return ""
+        return None
 
 
 def _active_scheme_guid() -> str | None:
     import re
-    out = _run_powercfg(["/getactivescheme"])
+    out = _run_powercfg(["/getactivescheme"]) or ""
     match = re.search(
         r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
         r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
@@ -280,7 +290,7 @@ def _active_scheme_guid() -> str | None:
 
 
 def _scheme_exists(guid: str) -> bool:
-    return guid.lower() in _run_powercfg(["/list"]).lower()
+    return guid.lower() in (_run_powercfg(["/list"]) or "").lower()
 
 
 def switch_to_performance_power_plan() -> str | None:
@@ -298,7 +308,7 @@ def switch_to_performance_power_plan() -> str | None:
         return None
     for guid in (_ULTIMATE_SCHEME, _HIGH_PERF_SCHEME):
         if guid != prev and _scheme_exists(guid):
-            if _run_powercfg(["/setactive", guid]):
+            if _run_powercfg(["/setactive", guid]) is not None:
                 _POWER_STATE["prev_scheme"] = prev
                 return prev
     return None
@@ -311,14 +321,43 @@ def restore_power_plan() -> None:
         _run_powercfg(["/setactive", prev])
 
 
-def _performance_cpu_mask() -> int | None:
-    """Маска логических процессоров с EfficiencyClass == 0 (P-ядра).
+def parse_pcore_mask(data: bytes) -> tuple[int | None, bool]:
+    """Разбор буфера GetSystemCpuSetInformation → (маска P-ядер, гибридность).
 
-    None — машина не гибридная (или API недоступен): приоритет не трогаем,
-    affinity оставляем как есть.
+    EfficiencyClass: чем ВЫШЕ значение, тем производительнее ядро
+    (MS Learn: «higher numerical values … faster but less power-efficient»),
+    т.е. P-ядра имеют максимальный класс (обычно 1), E-ядра — 0.
+    Собирает ядра с максимальным классом. На не-гибридных CPU (все классы 0)
+    возвращает (None, False) — affinity не трогаем.
     """
-    import ctypes
     import struct
+
+    offset = 0
+    entries: list[tuple[int, int]] = []  # (логический индекс, класс)
+    while offset + 8 <= len(data):
+        entry_size, entry_type = struct.unpack_from("<II", data, offset)
+        if entry_size < 8:
+            break
+        if entry_type == 0 and entry_size >= 20:  # CpuSet
+            logical_index = data[offset + 14]
+            efficiency = data[offset + 18]
+            entries.append((logical_index, efficiency))
+        offset += entry_size
+    if not entries:
+        return None, False
+    max_class = max(eff for _, eff in entries)
+    if max_class == 0:
+        return None, False  # не гибридная система
+    mask = 0
+    for idx, eff in entries:
+        if eff == max_class and idx < 64:
+            mask |= 1 << idx
+    return (mask or None), True
+
+
+def _performance_cpu_mask() -> int | None:
+    """Маска логических процессоров P-ядер (гибридные CPU) или None."""
+    import ctypes
 
     if sys.platform != "win32":
         return None
@@ -334,25 +373,8 @@ def _performance_cpu_mask() -> int | None:
         if not kernel32.GetSystemCpuSetInformation(
                 buf, size, ctypes.byref(returned), None, 0):
             return None
-        data = buf.raw
-        offset = 0
-        perf_mask = 0
-        hybrid = False
-        while offset + 8 <= len(data):
-            entry_size, entry_type = struct.unpack_from("<II", data, offset)
-            if entry_size < 8:
-                break
-            if entry_type == 0 and entry_size >= 20:  # CpuSet
-                logical_index = data[offset + 14]
-                efficiency = data[offset + 18]
-                if efficiency > 0:
-                    hybrid = True
-                elif logical_index < 64:
-                    perf_mask |= 1 << logical_index
-            offset += entry_size
-        if not hybrid or perf_mask == 0:
-            return None
-        return perf_mask
+        mask, _hybrid = parse_pcore_mask(buf.raw)
+        return mask
     except Exception:
         return None
 
@@ -375,7 +397,7 @@ def boost_game_process(pid: int) -> dict[str, Any]:
     if not handle:
         return report
     try:
-        if kernel32.SetPriorityClass(handle, 0x00000080):  # HIGH_PRIORITY_CLASS
+        if kernel32.SetPriorityClass(handle, HIGH_PRIORITY_CLASS):
             report["priority"] = True
         mask = _performance_cpu_mask()
         if mask:

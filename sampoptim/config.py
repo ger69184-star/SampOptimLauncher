@@ -82,11 +82,11 @@ class OptimizeSettings:
     cpu_boost: bool = True
 
     def validate(self) -> OptimizeSettings:
-        self.far_clip = _clamp(float(self.far_clip), 0.2, 2.0)
-        self.fog_start = _clamp(float(self.fog_start), 0.2, 2.0)
-        self.clouds = _clamp(float(self.clouds), 0.0, 1.0)
-        self.water_saturation = _clamp(float(self.water_saturation), 0.5, 1.8)
-        self.night_glow = _clamp(float(self.night_glow), 0.5, 2.0)
+        self.far_clip = _float(self.far_clip, 0.75, 0.2, 2.0)
+        self.fog_start = _float(self.fog_start, 0.75, 0.2, 2.0)
+        self.clouds = _float(self.clouds, 0.6, 0.0, 1.0)
+        self.water_saturation = _float(self.water_saturation, 1.0, 0.5, 1.8)
+        self.night_glow = _float(self.night_glow, 1.0, 0.5, 2.0)
         if self.color_filter not in ("warm", "neutral", "cold"):
             self.color_filter = "neutral"
         try:
@@ -136,8 +136,11 @@ class Settings:
     rec_quality: int = 90
 
     def validate(self) -> Settings:
-        self.nickname = (self.nickname or "Player").strip()[:24] or "Player"
-        self.refresh_interval = int(_clamp(int(self.refresh_interval), 15, 3600))
+        self.nickname = str(self.nickname or "").strip()[:24] or "Player"
+        try:
+            self.refresh_interval = int(_clamp(int(self.refresh_interval), 15, 3600))
+        except (TypeError, ValueError):
+            self.refresh_interval = 60
         self.optimize = OptimizeSettings.from_dict(
             self.optimize.as_dict() if isinstance(self.optimize, OptimizeSettings) else self.optimize
         )
@@ -209,15 +212,17 @@ class ConfigStore:
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = Path(path) if path else config_path()
-        self._lock = threading.Lock()
+        # RLock: вложенные вызовы (save внутри update и т.п.) безопасны.
+        self._lock = threading.RLock()
         self.settings = self._load()
 
     def _load(self) -> Settings:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            return Settings.from_dict(raw)
+        except (OSError, ValueError, TypeError, AttributeError):
+            # Битый/правленый вручную конфиг не должен ломать запуск.
             return Settings()
-        return Settings.from_dict(raw)
 
     def reload(self) -> Settings:
         with self._lock:
@@ -245,6 +250,14 @@ class ConfigStore:
 
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def _float(value: Any, default: float, low: float, high: float) -> float:
+    """Коэрция в float без исключений: мусор → default (затем clamp)."""
+    try:
+        return _clamp(float(value), low, high)
+    except (TypeError, ValueError):
+        return default
 
 
 def default_settings() -> Settings:

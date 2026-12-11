@@ -394,6 +394,7 @@ class ScreenRecorder:
 
     def start(self, fps: int = 30, quality: int = 90) -> str | None:
         """Начинает запись; None — ок, иначе текст ошибки."""
+        self.last_path = None  # не возвращать путь прошлой записи при сбое
         if not _win32():
             return "Запись экрана доступна только на Windows"
         if find_game_window() is None:
@@ -487,6 +488,7 @@ class ScreenRecorder:
         if not _win32() or self._hotkey_thread is not None:
             return
         self._hotkey_stop.clear()
+        self._hotkey_tid.clear()
         self._hotkey_thread = threading.Thread(
             target=self._hotkey_loop, args=(on_pressed,),
             name="rec-hotkey", daemon=True)
@@ -498,10 +500,12 @@ class ScreenRecorder:
 
         user32 = ctypes.windll.user32  # type: ignore[attr-defined]
         kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        if not user32.RegisterHotKey(None, 1, 0, VK_F9):
-            return
-        self._hotkey_tid.append(kernel32.GetCurrentThreadId())
         try:
+            if not user32.RegisterHotKey(None, 1, 0, VK_F9):
+                # F9 занят другим приложением: снимаем ссылку, чтобы
+                # следующий start_hotkey мог попробовать ещё раз.
+                return
+            self._hotkey_tid.append(kernel32.GetCurrentThreadId())
             msg = wt.MSG()
             while not self._hotkey_stop.is_set():
                 result = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
@@ -514,6 +518,7 @@ class ScreenRecorder:
                         pass
         finally:
             user32.UnregisterHotKey(None, 1)
+            self._hotkey_thread = None
 
     def shutdown(self) -> None:
         """Выход из лаунчера: стоп записи + снятие хоткея."""

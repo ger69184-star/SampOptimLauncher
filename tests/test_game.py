@@ -169,3 +169,115 @@ class TestWatcherAppearedCallback:
             time.sleep(0.02)
         watcher.stop()
         assert exited == [1]  # падение буста не ломает наблюдатель
+
+
+class TestPriorityConstants:
+    """Регресс: BELOW_NORMAL = 0x4000 (0x80 — это HIGH, был баг)."""
+
+    def test_constants(self):
+        assert game.BELOW_NORMAL_PRIORITY_CLASS == 0x00004000
+        assert game.NORMAL_PRIORITY_CLASS == 0x00000020
+        assert game.HIGH_PRIORITY_CLASS == 0x00000080
+
+    def test_set_idle_priority_passes_below_normal(self, monkeypatch):
+        import ctypes
+        import sys as _sys
+
+        recorded: list[int] = []
+
+        class _Kernel32:
+            @staticmethod
+            def OpenProcess(*_a, **_k):
+                return 1
+
+            @staticmethod
+            def SetPriorityClass(_handle, value):
+                recorded.append(value)
+                return 1
+
+            @staticmethod
+            def CloseHandle(_handle):
+                return 1
+
+        class _Windll:
+            kernel32 = _Kernel32()
+
+        monkeypatch.setattr(_sys, "platform", "win32", raising=False)
+        monkeypatch.setattr(ctypes, "windll", _Windll(), raising=False)
+        assert game.set_idle_priority(True) is True
+        assert recorded == [game.BELOW_NORMAL_PRIORITY_CLASS]
+        assert game.set_idle_priority(False) is True
+        assert recorded[-1] == game.NORMAL_PRIORITY_CLASS
+
+
+class TestPowerPlanSwitch:
+    """Регресс: успех powercfg определяется по returncode, не по stdout."""
+
+    def test_switch_records_prev_even_with_empty_stdout(self, monkeypatch):
+        import sys as _sys
+        from types import SimpleNamespace
+
+        commands: list[list[str]] = []
+
+        def fake_run(cmd, **_kw):
+            args = cmd[1:]
+            commands.append(args)
+            if args and args[0] == "/getactivescheme":
+                return SimpleNamespace(
+                    stdout="Схема: 381b4222-f694-41f0-9685-ff5bb260df2e",
+                    returncode=0)
+            if args and args[0] == "/list":
+                return SimpleNamespace(
+                    stdout="e9a42b02-d5df-448d-aa00-03f14749eb61 *",
+                    returncode=0)
+            # /setactive: exit 0 и ПУСТОЙ stdout — раньше считалось ошибкой
+            return SimpleNamespace(stdout="", returncode=0)
+
+        monkeypatch.setattr(_sys, "platform", "win32", raising=False)
+        monkeypatch.setattr(game.subprocess, "run", fake_run)
+        game._POWER_STATE.pop("prev_scheme", None)
+
+        prev = game.switch_to_performance_power_plan()
+        assert prev == "381b4222-f694-41f0-9685-ff5bb260df2e"
+        assert game._POWER_STATE.get("prev_scheme") == prev
+
+        game.restore_power_plan()
+        assert "prev_scheme" not in game._POWER_STATE
+        # после restore схема возвращена на прежний GUID
+        assert any(c and c[0] == "/setactive"
+                   and c[1] == "381b4222-f694-41f0-9685-ff5bb260df2e"
+                   for c in commands)
+
+
+class TestParsePcoreMask:
+    """Регресс: P-ядра — это MAX EfficiencyClass (не 0, как было)."""
+
+    @staticmethod
+    def _entry(idx: int, eff: int, size: int = 32) -> bytes:
+        buf = bytearray(size)
+        buf[0:4] = size.to_bytes(4, "little")  # Size
+        buf[4:8] = (0).to_bytes(4, "little")   # Type = CpuSet
+        buf[14] = idx
+        buf[18] = eff
+        return bytes(buf)
+
+    def test_hybrid_collects_max_class_cores(self):
+        data = (self._entry(0, 1) + self._entry(1, 1)
+                + self._entry(2, 0) + self._entry(3, 0))
+        mask, hybrid = game.parse_pcore_mask(data)
+        assert hybrid is True
+        assert mask == 0b0011  # только P-ядра (класс 1)
+
+    def test_non_hybrid_returns_none(self):
+        data = self._entry(0, 0) + self._entry(1, 0)
+        mask, hybrid = game.parse_pcore_mask(data)
+        assert (mask, hybrid) == (None, False)
+
+    def test_empty_buffer(self):
+        assert game.parse_pcore_mask(b"") == (None, False)
+
+    def test_three_tier_picks_highest(self):
+        # P=2, E=1, LP-E=0 — берём только класс 2
+        data = (self._entry(0, 2) + self._entry(1, 1) + self._entry(2, 0))
+        mask, hybrid = game.parse_pcore_mask(data)
+        assert hybrid is True and mask == 0b001
