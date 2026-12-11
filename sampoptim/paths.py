@@ -93,6 +93,89 @@ def _registry_install_paths() -> list[Path]:
     return out
 
 
+def _steam_roots() -> list[Path]:
+    """Каталоги установки Steam (корни, содержащие steamapps)."""
+    roots: list[Path] = []
+    if sys.platform == "win32":
+        try:
+            import winreg  # noqa: PLC0415
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam") as key:
+                raw, _ = winreg.QueryValueEx(key, "SteamPath")
+            if isinstance(raw, str) and raw:
+                roots.append(Path(raw.replace("/", os.sep)))
+        except OSError:
+            pass
+        for env in ("ProgramFiles(x86)", "ProgramFiles"):
+            base = os.environ.get(env)
+            if base:
+                roots.append(Path(base) / "Steam")
+        user = os.environ.get("USERPROFILE")
+        if user:
+            roots.append(Path(user) / "Steam")
+    else:
+        home = Path.home()
+        roots += [home / ".steam" / "steam", home / ".local" / "share" / "Steam"]
+    out: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root).lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(root)
+    return out
+
+
+def steam_library_paths() -> list[Path]:
+    """Все библиотеки Steam: основной + из steamapps/libraryfolders.vdf.
+
+    Кастомные библиотеки (например ``D:\\SteamLibrary``) не видны в реестре:
+    без этого парса автопоиск не находил игру у многих пользователей.
+    """
+    import re
+
+    libs: list[Path] = []
+    seen: set[str] = set()
+
+    def add(path: Path) -> None:
+        key = str(path).lower()
+        if key not in seen:
+            seen.add(key)
+            libs.append(path)
+
+    for root in _steam_roots():
+        add(root)
+        vdf = root / "steamapps" / "libraryfolders.vdf"
+        try:
+            content = vdf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in re.finditer(r'"path"\s*"((?:[^"\\]|\\.)*)"', content):
+            value = match.group(1).replace("\\\\", "\\")
+            if value:
+                add(Path(value))
+    return libs
+
+
+def _drive_gta_candidates() -> list[Path]:
+    """Нестандартные расположения игры на всех дисках (Windows)."""
+    if sys.platform != "win32":
+        return []
+    suffixes = (
+        "GTA San Andreas",
+        "Games\\GTA San Andreas",
+        "SteamLibrary\\steamapps\\common\\Grand Theft Auto San Andreas",
+        "Steam\\steamapps\\common\\Grand Theft Auto San Andreas",
+        "Program Files\\Rockstar Games\\GTA San Andreas",
+        "Program Files (x86)\\Rockstar Games\\GTA San Andreas",
+    )
+    return [
+        Path(f"{chr(ord('A') + i)}:\\{suffix}")
+        for i in range(26)
+        for suffix in suffixes
+    ]
+
+
 def common_gta_paths() -> list[Path]:
     """Распространённые каталоги GTA SA (в порядке приоритета)."""
     paths: list[Path] = []
@@ -123,9 +206,19 @@ def is_game_dir(path: Path | str | None) -> bool:
 
 
 def find_game_dir() -> Path | None:
-    """Автопоиск каталога игры: реестр → типовые пути."""
+    """Автопоиск каталога игры: реестр → Steam-библиотеки → типовые пути.
+
+    Достаточно ``gta_sa.exe``: SA-MP может быть установлен позже — например,
+    при удалении лаунчера нужно восстанавливать моды даже без samp.exe.
+    """
+    candidates = _registry_install_paths() + common_gta_paths()
+    candidates += [
+        lib / "steamapps" / "common" / "Grand Theft Auto San Andreas"
+        for lib in steam_library_paths()
+    ]
+    candidates += _drive_gta_candidates()
     seen: set[Path] = set()
-    for cand in _registry_install_paths() + common_gta_paths():
+    for cand in candidates:
         try:
             resolved = cand.resolve()
         except OSError:
@@ -133,7 +226,7 @@ def find_game_dir() -> Path | None:
         if resolved in seen:
             continue
         seen.add(resolved)
-        if is_game_dir(resolved):
+        if (resolved / GTA_EXE).is_file():
             return resolved
     return None
 

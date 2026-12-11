@@ -10,11 +10,47 @@ import tempfile
 from pathlib import Path
 
 from . import APP_NAME, __version__
-from .paths import app_dir, data_dir
+from .paths import app_dir, data_dir, optimizer_config_path, optimizer_script_path
 
 
 def remove_data_dir() -> None:
     shutil.rmtree(data_dir(), ignore_errors=True)
+
+
+def remove_uninstall_entry() -> None:
+    """Удалить запись из «Установка и удаление программ» (портативная копия).
+
+    Запись создаётся install_uninstall_entry(); Inno-копия управляет своей
+    записью сама. Идемпотентно, отсутствие ключа — не ошибка.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg  # noqa: PLC0415
+
+        key_path = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{APP_NAME}"
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
+        except OSError:
+            pass
+    except ImportError:
+        pass
+
+
+def remove_optimizer_files(game_dir: Path | None) -> None:
+    """Удалить скрипт оптимизации и его конфиг из moonloader (только наши).
+
+    Компоненты из каталога модов удаляет InstallManager; sampoptim.lua
+    ставится отдельно (вкладка «Оптимизация») и при «Полном удалении»
+    иначе оставался в игре.
+    """
+    if game_dir is None:
+        return
+    for path in (optimizer_script_path(game_dir), optimizer_config_path(game_dir)):
+        try:
+            path.unlink()
+        except OSError:
+            pass
 
 
 def _spawn_self_delete(target: Path) -> bool:
@@ -48,13 +84,20 @@ def _spawn_self_delete(target: Path) -> bool:
         return False
 
 
-def start_full_uninstall(game_dir: Path | None, catalog) -> str | None:
+def start_full_uninstall(
+    game_dir: Path | None, catalog, *, remove_files: bool = True
+) -> str | None:
     """Выполняет полное удаление. Возвращает текст ошибки или None.
 
     Порядок:
-      1. удалить установленные компоненты из игры (восстановить бэкапы);
-      2. удалить данные лаунчера (настройки, кэш, бэкапы);
+      1. удалить установленные компоненты из игры (восстановить бэкапы)
+         и скрипт оптимизации;
+      2. удалить данные лаунчера (настройки, кэш, бэкапы) и запись
+         из «Установка и удаление программ»;
       3. если это установленная копия — запустить удаление самих файлов.
+
+    ``remove_files=False`` — вызов из уже работающего деинсталлятора Inno
+    (--from-uninstaller): файлы удалит он, повторный запуск недопустим.
     """
     # 1. Моды в игре.
     if game_dir is not None:
@@ -67,14 +110,18 @@ def start_full_uninstall(game_dir: Path | None, catalog) -> str | None:
         except Exception as exc:  # noqa: BLE001 — не прерываем удаление
             # Продолжаем: данные и программа всё равно должны удалиться.
             print(f"[uninstall] не удалось удалить моды: {exc}", file=sys.stderr)
+        remove_optimizer_files(game_dir)
 
     # 2. Данные.
     try:
         remove_data_dir()
     except OSError as exc:
         return f"Не удалось удалить данные: {exc}"
+    remove_uninstall_entry()
 
     # 3. Сами файлы программы.
+    if not remove_files:
+        return None
     if not getattr(sys, "frozen", False):
         # Запуск из исходников — папку репозитория не трогаем!
         return None

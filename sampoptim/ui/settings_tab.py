@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ..paths import data_dir, find_game_dir, is_game_dir
+from ..paths import GTA_EXE, SAMP_EXE, data_dir, find_game_dir
 
 if TYPE_CHECKING:
     from ..app import LauncherApp
@@ -174,11 +174,17 @@ class SettingsTab:
         path = self.game_var.get().strip()
         if not path:
             self.game_status.configure(text="Путь не задан — нажмите «Автопоиск»")
-        elif is_game_dir(path):
-            self.game_status.configure(text="✓ Каталог корректен (gta_sa.exe + samp.exe найдены)")
+            return
+        p = Path(path)
+        gta = (p / GTA_EXE).is_file()
+        samp = (p / SAMP_EXE).is_file()
+        if gta and samp:
+            text = "✓ Каталог корректен (gta_sa.exe + samp.exe найдены)"
+        elif gta:
+            text = "⚠ GTA найдена, но SA-MP не установлен (нет samp.exe)"
         else:
-            self.game_status.configure(
-                text="✗ В каталоге нет gta_sa.exe и samp.exe одновременно")
+            text = "✗ В каталоге нет gta_sa.exe"
+        self.game_status.configure(text=text)
 
     def browse_game(self) -> None:
         directory = self.app.ask_directory("Выберите каталог GTA San Andreas")
@@ -333,7 +339,9 @@ class SettingsTab:
             return
         from ..uninstaller import start_full_uninstall
 
-        game_dir = self.app.game_dir()
+        # Строгая проверка (gta+ samp) может не пройти без SA-MP — тогда
+        # ищем каталог шире, чтобы восстановить моды и скрипт оптимизации.
+        game_dir = self.app.game_dir() or find_game_dir()
         error = start_full_uninstall(game_dir, self.app.catalog)
         if error:
             self.app.show_error("Удаление", error)

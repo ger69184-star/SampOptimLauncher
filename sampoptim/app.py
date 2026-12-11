@@ -571,7 +571,12 @@ def _run_cli_uninstall() -> int:
         catalog = Catalog.load()
     except (CatalogError, OSError):
         catalog = Catalog.from_dict({})
-    error = start_full_uninstall(find_game_dir(), catalog)
+    # --from-uninstaller: нас запустил unins000.exe — файлы удалит он сам.
+    error = start_full_uninstall(
+        find_game_dir(),
+        catalog,
+        remove_files="--from-uninstaller" not in sys.argv[1:],
+    )
     if error:
         print(error, file=sys.stderr)
         return 1
