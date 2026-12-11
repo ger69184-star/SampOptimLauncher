@@ -85,6 +85,7 @@ function DetectGtaDir: String;
 var
   Candidate, SteamPath: String;
   Drive: Char;
+  DriveOrd: Integer;
 begin
   Result := '';
   { Реестр: Rockstar (DVD-установки) }
@@ -114,7 +115,9 @@ begin
   if IsValidGtaDir(ExpandConstant('{commonpf32}\Steam\steamapps\common\Grand Theft Auto San Andreas')) then begin
     Result := ExpandConstant('{commonpf32}\Steam\steamapps\common\Grand Theft Auto San Andreas'); Exit; end;
   { Перебор дисков }
-  for Drive := 'C' to 'Z' do begin
+  { Pascal Script: в for только целочисленная переменная }
+  for DriveOrd := Ord('C') to Ord('Z') do begin
+    Drive := Chr(DriveOrd);
     Candidate := Drive + ':\GTA San Andreas';
     if IsValidGtaDir(Candidate) then begin Result := Candidate; Exit; end;
     Candidate := Drive + ':\Games\GTA San Andreas';
