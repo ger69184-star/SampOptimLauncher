@@ -9,7 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from . import APP_NAME
+from . import APP_NAME, __version__
 from .paths import app_dir, data_dir
 
 
@@ -117,7 +117,7 @@ def install_uninstall_entry() -> None:
         key_path = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{APP_NAME}"
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
             winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, APP_NAME)
-            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, "1.0.0")
+            winreg.SetValueEx(key, "DisplayVersion", 0, winreg.REG_SZ, __version__)
             winreg.SetValueEx(key, "Publisher", 0, winreg.REG_SZ, "SampOptimLauncher")
             winreg.SetValueEx(key, "InstallLocation", 0, winreg.REG_SZ, str(app_path))
             winreg.SetValueEx(key, "DisplayIcon", 0, winreg.REG_SZ, exe)
