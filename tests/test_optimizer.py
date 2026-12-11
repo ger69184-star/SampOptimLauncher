@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
+
+import pytest
 
 from sampoptim import optimizer as optimizer_mod
 from sampoptim.config import OptimizeSettings
@@ -133,6 +136,9 @@ class TestKnownDocuments:
         assert candidates[0] == Path(
             "D:/OneDrive/Documents/GTA San Andreas User Files")
 
+    @pytest.mark.skipif(sys.platform == "win32",
+                        reason="Known Folders работают только на Windows")
     def test_known_documents_none_on_posix(self):
-        # без патча на Linux Known Folders недоступны → фолбэк работает
+        # на POSIX Known Folders недоступны → фолбэк работает;
+        # на Windows здесь реальный путь (см. skipif)
         assert optimizer_mod._known_documents_dir() is None

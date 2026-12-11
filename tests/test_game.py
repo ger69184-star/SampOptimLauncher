@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
@@ -115,22 +116,31 @@ class TestPriorityAndMemory:
 
 
 class TestCpuBoost:
-    """CPU-буст: на POSIX всё безопасно не делается."""
+    """CPU-буст: на POSIX всё безопасно не делается.
 
-    def test_boost_posix_noop(self):
+    Платформа принудительно «posix»: на Windows-раннере эти вызовы
+    реально трогают API (boost на pid 1234 — существующий процесс,
+    powercfg — схему питания раннера) и тесты становились флаками.
+    """
+
+    def test_boost_posix_noop(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "linux")
         report = game.boost_game_process(1234)
         assert report == {"priority": False, "cores": ""}
         report = game.boost_running_game(timeout=0.05)
         assert report["priority"] is False and report["pid"] == 0
 
-    def test_power_plan_posix_noop(self):
+    def test_power_plan_posix_noop(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "linux")
         assert game.switch_to_performance_power_plan() is None
         game.restore_power_plan()  # не падает
 
-    def test_perf_mask_posix_none(self):
+    def test_perf_mask_posix_none(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "linux")
         assert game._performance_cpu_mask() is None
 
-    def test_pids_for_names_posix_empty(self):
+    def test_pids_for_names_posix_empty(self, monkeypatch):
+        monkeypatch.setattr(sys, "platform", "linux")
         assert game._pids_for_names({"gta_sa.exe"}) == []
 
 
