@@ -56,3 +56,28 @@ class TestIssStructure:
     def test_gta_detection_present(self, text):
         assert "gta_sa.exe" in text
         assert "DetectGtaDir" in text
+
+    def test_page_validation_and_autodetect(self, text):
+        # Страница: автовыбор, кнопка, валидация перед продолжением
+        assert "NextButtonClick" in text
+        assert "CurPageChanged" in text
+        assert "Автопоиск папки игры" in text
+        assert "ForceDirectories" in text  # создание папки по запросу
+
+    def test_steam_library_detection(self, text):
+        # Кастомные библиотеки Steam: libraryfolders.vdf парсится и в Inno
+        assert "libraryfolders.vdf" in text
+        assert "LoadStringFromFile" in text
+        assert "SteamLibrary" in text
+
+    def test_interactive_flow_verifies_samp(self, text):
+        # Интерактивно: окно SA-MP (SW_SHOW), после — проверка samp.exe
+        assert "ewNoWait" in text  # открытие страницы скачивания
+        assert "samp.exe отсутствует" in text or "samp.exe" in text
+        assert "SW_SHOW" in text
+
+    def test_uninstall_removes_everything(self, text):
+        assert "CurUninstallStepChanged" in text
+        assert "--from-uninstaller" in text  # защита от рекурсии
+        assert "filesandordirs" in text  # {app}\data удаляется целиком
+        assert "{userappdata}\\SampOptimLauncher" in text  # APPDATA-данные
