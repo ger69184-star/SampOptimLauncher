@@ -111,20 +111,31 @@ jobs:
           & $iscc installer\SampOptimLauncher.iss *>&1 | Tee-Object -FilePath iscc.log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            # Весь лог ОДНОЙ аннотацией — построчная рассыпается в лимит
-            # аннотаций и теряет последнюю (самую важную) строку с ошибкой.
-            $logText = Get-Content iscc.log -Raw
-            Write-Host "::error::ISCC failed (exit $code). Log:`n$logText"
-            # Диагностика: повтор без [Code] — локализуем виновника падения.
+            # Workflow-команды однострочные: переводы строк кодируем (%0A),
+            # иначе тело аннотации обрезается на первом переводе строки.
+            function Emit-Log([string]$label, [string]$path) {
+              $raw = if (Test-Path $path) { Get-Content $path -Raw } else { "<no log>" }
+              if ([string]::IsNullOrEmpty($raw)) { $raw = "<empty log>" }
+              $enc = $raw.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+              Write-Host "::error::$label`n$enc"
+            }
+            Emit-Log "ISCC FULL failed (exit $code). LOG:" iscc.log
+            # Проба 1: без [Code]
             $all = Get-Content installer\SampOptimLauncher.iss
             $cut = @()
             foreach ($line in $all) {
-              if ($line -like '[Code]*') { break }
+              if ($line.Trim() -ceq '[Code]') { break }
               $cut += $line
             }
             Set-Content -Path nodebug.iss -Value $cut -Encoding utf8BOM
-            & $iscc nodebug.iss *>&1 | Tee-Object -FilePath nodebug.log
-            Write-Host "::error::ISCC without [Code]: exit $LASTEXITCODE. Log:`n$(Get-Content nodebug.log -Raw)"
+            & $iscc nodebug.iss *>&1 | Tee-Object -FilePath nodebug.log | Out-Null
+            $code1 = $LASTEXITCODE
+            Emit-Log "ISCC WITHOUT [Code] exit $code1. LOG:" nodebug.log
+            # Проба 2: iss с v1.0.0 (проверка окружения)
+            git show e458de4:installer/SampOptimLauncher.iss > old.iss
+            & $iscc old.iss *>&1 | Tee-Object -FilePath old.log | Out-Null
+            $code2 = $LASTEXITCODE
+            Emit-Log "ISCC v1.0.0 script exit $code2. LOG:" old.log
             exit $code
           }
 
