@@ -1,4 +1,4 @@
-; Inno Setup-скрипт установщика SampOptimLauncher (русская локаль).
+﻿; Inno Setup-скрипт установщика SampOptimLauncher (русская локаль).
 ; Собирается после PyInstaller:  iscc installer\SampOptimLauncher.iss
 ; Требуется Inno Setup 6+ (https://jrsoftware.org/).
 
@@ -22,14 +22,12 @@ PrivilegesRequired=lowest
 OutputDir=..\dist
 OutputBaseFilename=SampOptimLauncher-Setup-{#MyAppVersion}
 SetupIconFile=..\resources\icon.ico
-UninstallDisplayIcon={app}\SampOptimLauncher.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-SetupIconFile=
 ChangesAssociations=no
 
 [Languages]

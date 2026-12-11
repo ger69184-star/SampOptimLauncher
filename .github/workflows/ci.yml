@@ -102,7 +102,11 @@ jobs:
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { $iscc = "C:\Program Files\Inno Setup 6\ISCC.exe" }
-          & $iscc installer\SampOptimLauncher.iss
+          & $iscc installer\SampOptimLauncher.iss *>&1 | Tee-Object -FilePath iscc.log
+          if ($LASTEXITCODE -ne 0) {
+            Get-Content iscc.log | Select-Object -Last 30 | ForEach-Object { Write-Host "::error::ISCC: $_" }
+            exit $LASTEXITCODE
+          }
 
       - uses: actions/upload-artifact@v4
         with:
