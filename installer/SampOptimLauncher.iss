@@ -375,8 +375,7 @@ begin
       if not WizardSilent then
         MsgBox('SA-MP успешно установлен:'#13 + GtaDir, mbInformation, MB_OK);
     end else begin
-      Log(Format('SA-MP: установщик завершён (код %d), но samp.exe отсутствует',
-        [ResultCode]));
+      Log(Format('SA-MP: завершён с кодом %d, но samp.exe нет', [ResultCode]));
       if not WizardSilent then begin
         if MsgBox('SA-MP не установился (код ' + IntToStr(ResultCode) + ').'#13#13 +
             'Повторить установщик с предвыбранной папкой?',
