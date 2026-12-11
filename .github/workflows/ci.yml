@@ -111,7 +111,20 @@ jobs:
           & $iscc installer\SampOptimLauncher.iss *>&1 | Tee-Object -FilePath iscc.log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            Get-Content iscc.log | Select-Object -Last 60 | ForEach-Object { Write-Host "::error::ISCC: $_" }
+            # Весь лог ОДНОЙ аннотацией — построчная рассыпается в лимит
+            # аннотаций и теряет последнюю (самую важную) строку с ошибкой.
+            $logText = Get-Content iscc.log -Raw
+            Write-Host "::error::ISCC failed (exit $code). Log:`n$logText"
+            # Диагностика: повтор без [Code] — локализуем виновника падения.
+            $all = Get-Content installer\SampOptimLauncher.iss
+            $cut = @()
+            foreach ($line in $all) {
+              if ($line -like '[Code]*') { break }
+              $cut += $line
+            }
+            Set-Content -Path nodebug.iss -Value $cut -Encoding utf8BOM
+            & $iscc nodebug.iss *>&1 | Tee-Object -FilePath nodebug.log
+            Write-Host "::error::ISCC without [Code]: exit $LASTEXITCODE. Log:`n$(Get-Content nodebug.log -Raw)"
             exit $code
           }
 
