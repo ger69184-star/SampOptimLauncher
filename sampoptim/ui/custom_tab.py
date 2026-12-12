@@ -30,6 +30,7 @@ class CustomTab:
         self.frame = parent
         self._busy = False
         self._seq = 0
+        self._filter_job: str | None = None
         self._entries: list[Any] = []
         self._installed: list[dict] = []
         self._build()
@@ -75,7 +76,7 @@ class CustomTab:
         self.search_var = tk.StringVar()
         entry = ttk.Entry(search_row, textvariable=self.search_var)
         entry.pack(side="left", fill="x", expand=True, padx=6)
-        entry.bind("<KeyRelease>", lambda _e: self.filter_entries())
+        entry.bind("<KeyRelease>", lambda _e: self.schedule_filter())
 
         table = ttk.Frame(left)
         table.pack(fill="both", expand=True, padx=6, pady=2)
@@ -205,6 +206,24 @@ class CustomTab:
             self._set_status("В каталоге игры не найдено архивов .img")
             return
         self._set_status(f"Архивов найдено: {len(values)}")
+        self.filter_entries()
+
+    def schedule_filter(self) -> None:
+        """Отложенный запуск фильтра: не читаем архив на каждую клавишу.
+
+        Каждый ``KeyRelease`` порождал поток, читающий каталог IMG —
+        при быстром вводе это десятки лишних потоков.
+        """
+        if self._filter_job:
+            try:
+                self.app.root.after_cancel(self._filter_job)
+            except Exception:
+                pass
+            self._filter_job = None
+        self._filter_job = str(self.app.root.after(250, self._run_scheduled_filter))
+
+    def _run_scheduled_filter(self) -> None:
+        self._filter_job = None
         self.filter_entries()
 
     def filter_entries(self) -> None:

@@ -207,11 +207,11 @@ class LauncherApp:
         self._after(SHOW_TICK_MS, self._tick_show_request)
         self._after(MEMORY_TICK_MS, self._tick_memory)
 
-    def _after(self, ms: int, callback: Callable[[], None]) -> None:
+    def _after(self, ms: int, callback: Callable[[], None]) -> str | None:
         try:
-            self.root.after(ms, callback)
+            return str(self.root.after(ms, callback))
         except Exception:
-            pass
+            return None
 
     def _tick_show_request(self) -> None:
         if self._closing:
@@ -233,6 +233,18 @@ class LauncherApp:
         self._after(MEMORY_TICK_MS, self._tick_memory)
 
     def schedule_auto_refresh(self) -> None:
+        """Ставит единственный таймер авто-обновления (предыдущий отменяется).
+
+        Вызывается из настроек и по завершении каждой загрузки списка —
+        без отмены каждый вызов плодил новую цепочку ``after``, и
+        обновления шли в несколько раз чаще заданного интервала.
+        """
+        if self._auto_refresh_job:
+            try:
+                self.root.after_cancel(self._auto_refresh_job)
+            except Exception:
+                pass
+            self._auto_refresh_job = None
         settings = self.store.settings
         if not settings.auto_refresh_servers:
             return
@@ -247,8 +259,7 @@ class LauncherApp:
                     self.servers_tab.refresh()
             self.schedule_auto_refresh()
 
-        self._auto_refresh_job = "pending"
-        self._after(delay, tick)
+        self._auto_refresh_job = self._after(delay, tick)
 
     # -------------------------------------------------------- служебные API
 

@@ -319,16 +319,27 @@ class SampQuerier:
         return parse_rules_response(data, ip, port)
 
     def full_query(self, ip: str, port: int = 7777) -> ServerInfo:
-        """Опрос 'i' + 'r' + ping; объединяет результат в один ServerInfo."""
-        info = self.info(ip, port)
-        try:
-            info.ping = self.ping(ip, port)
-        except QueryError:
-            info.ping = -1
-        try:
-            rules = self.rules(ip, port)
-        except QueryError:
-            rules = {}
+        """Опрос 'i' + 'r' + ping; объединяет результат в один ServerInfo.
+
+        Три раунда идут параллельно: при последовательном опросе
+        добавление офлайн-сервера занимало до трёх таймаутов подряд.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=3,
+                                thread_name_prefix="samp-full") as pool:
+            fut_info = pool.submit(self.info, ip, port)
+            fut_ping = pool.submit(self.ping, ip, port)
+            fut_rules = pool.submit(self.rules, ip, port)
+            info = fut_info.result()   # сервер недоступен — здесь и всплывёт
+            try:
+                info.ping = fut_ping.result()
+            except QueryError:
+                info.ping = -1
+            try:
+                rules = fut_rules.result()
+            except QueryError:
+                rules = {}
         info.version = rules.get("version", "")
         info.mapname = rules.get("mapname", "")
         info.website = rules.get("weburl", "")

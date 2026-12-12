@@ -116,7 +116,7 @@ class TestApplyAll:
     def test_report_with_script(self, fake_game_dir: Path, tmp_path: Path, monkeypatch):
         user_files = make_user_files(tmp_path)
         monkeypatch.setattr("sampoptim.optimizer.user_files_candidates",
-                            lambda game_dir: [user_dir for user_dir in [user_files]])
+                            lambda game_dir: [user_files])
         script = optimizer_script_path(fake_game_dir)
         script.parent.mkdir(parents=True, exist_ok=True)
         script.write_text("-- test", encoding="utf-8")

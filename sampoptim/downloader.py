@@ -14,7 +14,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-USER_AGENT = "SampOptimLauncher/1.0"
+from . import __version__
+
+USER_AGENT = f"SampOptimLauncher/{__version__}"
 
 ProgressCallback = Callable[[int, int], None]   # (bytes_done, bytes_total)
 MessageCallback = Callable[[str], None]
@@ -112,7 +114,7 @@ def download_file(
 
 def _is_unsafe_member(name: str) -> bool:
     """Zip-slip / абсолютные пути / пустые имена."""
-    if not name or name.startswith("/") or name.startswith("\\"):
+    if not name or name.startswith(("/", "\\")):
         return True
     posix = PurePosixPath(name)
     win = PureWindowsPath(name)

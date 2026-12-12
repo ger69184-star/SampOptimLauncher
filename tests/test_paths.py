@@ -65,9 +65,9 @@ class TestFindGameDir:
         assert find_game_dir() == gta
 
     def test_returns_none_without_game(self, tmp_path, monkeypatch):
-        monkeypatch.setattr("sampoptim.paths._steam_roots", lambda: [])
-        monkeypatch.setattr("sampoptim.paths.common_gta_paths", lambda: [])
-        monkeypatch.setattr("sampoptim.paths._registry_install_paths", lambda: [])
+        monkeypatch.setattr("sampoptim.paths._steam_roots", list)
+        monkeypatch.setattr("sampoptim.paths.common_gta_paths", list)
+        monkeypatch.setattr("sampoptim.paths._registry_install_paths", list)
         assert find_game_dir() is None
 
 

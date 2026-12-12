@@ -217,7 +217,7 @@ def search_repo_files(repo: str, query: str, limit: int = 30,
             repo=repo,
             path=path,
             name=name,
-            url=f"https://github.com/{repo}/blob/{path}",
+            url=f"https://github.com/{repo}/blob/HEAD/{path}",
         ))
         if len(results) >= limit:
             break

@@ -29,7 +29,7 @@ class JobRunner:
         self._idle_callbacks: list[Callable[[], None]] = []
         self._schedule_pump()
 
-    # --调度 -------------------------------------------------------------
+    # -- планирование ------------------------------------------------------
 
     def _schedule_pump(self) -> None:
         if not self._alive or self._pump_scheduled:

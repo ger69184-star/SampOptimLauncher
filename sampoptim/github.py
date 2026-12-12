@@ -14,8 +14,10 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
+from . import __version__
+
 API_ROOT = "https://api.github.com"
-USER_AGENT = "SampOptimLauncher/1.0"
+USER_AGENT = f"SampOptimLauncher/{__version__}"
 RAW_ACCEPT = "application/vnd.github.raw"
 
 

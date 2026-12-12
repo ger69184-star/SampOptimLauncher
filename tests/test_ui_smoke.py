@@ -711,3 +711,77 @@ class TestLatencyCpuBoostAndRecording:
     def test_open_videos_dir(self, env):
         app = env["app"]
         app.settings_tab.open_videos_dir()  # не падает
+
+
+class TestPolish:
+    """Полировка: единственный таймер авто-обновления, сортировка, бейджи."""
+
+    def test_auto_refresh_keeps_single_timer(self, env):
+        app = env["app"]
+        root = env["root"]
+        app.schedule_auto_refresh()
+        first = app._auto_refresh_job
+        assert first and first in root._after_ids
+        app.schedule_auto_refresh()
+        second = app._auto_refresh_job
+        assert second and second != first
+        # Старый таймер отменён: цепочки «after» не множатся.
+        assert first not in root._after_ids
+        assert root._after_ids.get(second) in root._after
+
+    def test_column_sort_toggles_and_syncs(self, env, monkeypatch):
+        sample = [_server("1.1.1.1", "Alpha", players=1),
+                  _server("2.2.2.2", "Bravo", players=99)]
+        monkeypatch.setattr(srv_module, "fetch_masterlist",
+                            lambda *a, **k: list(sample))
+        tab = env["app"].servers_tab
+        tab.refresh()
+        _wait(env["app"])
+        tab.sort_by_column("hostname")
+        first = str(tab.tree.item(tab.tree.get_children()[0], "values"))
+        assert "Alpha" in first                      # по возрастанию
+        assert tab.sort_var.get() == "Название"      # комбокс синхронизирован
+        assert str(tab.tree.heading("hostname", "text")).endswith("▲")
+        tab.sort_by_column("hostname")
+        first = str(tab.tree.item(tab.tree.get_children()[0], "values"))
+        assert "Bravo" in first                      # обратное направление
+        assert str(tab.tree.heading("hostname", "text")).endswith("▼")
+
+    def test_search_keeps_sort_direction(self, env, monkeypatch):
+        sample = [_server("1.1.1.1", "Alpha", players=1),
+                  _server("2.2.2.2", "Bravo", players=99)]
+        monkeypatch.setattr(srv_module, "fetch_masterlist",
+                            lambda *a, **k: list(sample))
+        tab = env["app"].servers_tab
+        tab.refresh()
+        _wait(env["app"])
+        tab.sort_by_column("hostname")
+        tab.sort_by_column("hostname")               # теперь по убыванию
+        tab.search_var.set("a")                      # клавиша в поиске
+        tab.apply_filters()
+        first = str(tab.tree.item(tab.tree.get_children()[0], "values"))
+        assert "Bravo" in first                      # направление сохранено
+
+    def test_tab_badge_shows_server_count(self, env, monkeypatch):
+        sample = [_server("1.1.1.1", "Alpha"),
+                  _server("2.2.2.2", "Bravo")]
+        monkeypatch.setattr(srv_module, "fetch_masterlist",
+                            lambda *a, **k: list(sample))
+        app = env["app"]
+        app.servers_tab.refresh()
+        _wait(app)
+        idx = app.notebook.index(app.servers_tab.frame)
+        text = str(app.notebook.tab(idx)["text"])
+        assert "Серверы" in text and "2" in text
+
+    def test_custom_search_debounced(self, env):
+        tab = env["app"].custom_tab
+        calls: list[int] = []
+        original = tab.filter_entries
+        tab.filter_entries = lambda: (calls.append(1), original())
+        tab.schedule_filter()
+        assert tab._filter_job
+        assert calls == []                            # до таймера архив не читаем
+        env["root"].run_after()
+        assert calls == [1]
+        assert tab._filter_job is None

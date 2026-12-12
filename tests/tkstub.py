@@ -247,10 +247,15 @@ class Treeview(_Widget):
         self._selection: tuple[str, ...] = ()
         self._counter = 0
 
-    def heading(self, column: str, **kw: Any) -> None:
+    def heading(self, column: str, option: Any = None, **kw: Any) -> Any:
         if kw:
-            self._headings[column] = kw
-        return None
+            # Как в реальном tkinter: обновляем только переданные опции.
+            self._headings.setdefault(column, {}).update(kw)
+            return None
+        current = self._headings.get(column, {})
+        if option is not None:
+            return current.get(option)
+        return dict(current)
 
     def column(self, column: str, **kw: Any) -> Any:
         if kw:
@@ -344,6 +349,17 @@ class Notebook(_Widget):
                 return i
         raise KeyError(tab)
 
+    def tab(self, tab: Any, option: Any = None, **kw: Any) -> Any:
+        """Как ttk.Notebook.tab: сеттер с kwargs, геттер без них/с option."""
+        idx = self.index(tab)
+        child, text = self._tabs[idx]
+        if kw:
+            self._tabs[idx] = (child, str(kw.get("text", text)))
+            return None
+        if option is not None:
+            return text if option == "text" else None
+        return {"text": text}
+
 
 class Style:
     def __init__(self, master: Any = None) -> None:
@@ -376,6 +392,7 @@ class StubRoot:
         self._state = "normal"
         self._after: list[tuple[int, Callable[[], None]]] = []
         self._after_counter = 0
+        self._after_ids: dict[str, tuple[int, Callable[[], None]]] = {}
         self._protocols: dict[str, Callable[[], None]] = {}
         self._destroyed = False
         self.kw: dict[str, Any] = {}
@@ -424,11 +441,19 @@ class StubRoot:
 
     def after(self, ms: int, callback: Callable[[], None]) -> str:
         self._after_counter += 1
-        self._after.append((ms, callback))
-        return f"after#{self._after_counter}"
+        aid = f"after#{self._after_counter}"
+        entry = (ms, callback)
+        self._after.append(entry)
+        self._after_ids[aid] = entry
+        return aid
 
-    def after_cancel(self, _id: str) -> None:
-        pass
+    def after_cancel(self, aid: str) -> None:
+        entry = self._after_ids.pop(aid, None)
+        if entry is not None:
+            try:
+                self._after.remove(entry)
+            except ValueError:
+                pass
 
     def destroy(self) -> None:
         self._destroyed = True

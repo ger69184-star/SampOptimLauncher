@@ -39,6 +39,10 @@ class ServersTab:
         self.shown: list[ServerInfo] = []
         self.source_mode = "internet"     # internet | favorites | history
         self._refreshing = False
+        # Состояние сортировки: ключ, направление и столбец с индикатором ▲/▼.
+        self._sort_key: str | None = None
+        self._sort_reverse = False
+        self._indicator_col: str | None = None
         self._build()
 
     # ------------------------------------------------------------------ UI
@@ -54,7 +58,8 @@ class ServersTab:
         self.search_var = tk.StringVar()
         entry = ttk.Entry(top, textvariable=self.search_var, width=28)
         entry.pack(side="left", padx=(4, 8))
-        entry.bind("<KeyRelease>", lambda e: self.apply_filters())
+        # Фильтрация — через trace на search_var (см. низ _build):
+        # отдельный KeyRelease выполнял apply_filters дважды за клавишу.
 
         self.hide_password = tk.BooleanVar(value=False)
         self.hide_full = tk.BooleanVar(value=False)
@@ -71,7 +76,7 @@ class ServersTab:
         sort_box = ttk.Combobox(top, textvariable=self.sort_var, values=list(SORT_KEYS),
                                 state="readonly", width=10)
         sort_box.pack(side="left")
-        sort_box.bind("<<ComboboxSelected>>", lambda e: self.apply_filters())
+        sort_box.bind("<<ComboboxSelected>>", lambda e: self.on_sort_selected())
 
         toolbar = ttk.Frame(self.frame)
         toolbar.pack(fill="x", padx=10, pady=4)
@@ -202,6 +207,61 @@ class ServersTab:
             return []
         return srv.servers_from_cache(payload)
 
+    # ------------------------------------------------------------- сортировка
+
+    @staticmethod
+    def _natural_reverse(key: str) -> bool:
+        """Штатное направление ключа (как в комбоксе по умолчанию)."""
+        return key == "players"   # больше игроков — первым; остальное — по возрастанию
+
+    @staticmethod
+    def _column_for(key: str) -> str:
+        """Представитель ключа среди столбцов (для индикатора ▲/▼)."""
+        return {"players": "players", "ping": "ping",
+                "name": "hostname", "ip": "ip"}.get(key, "players")
+
+    def _sorted_rows(self, rows: list, key: str, reverse: bool) -> list:
+        """Сортировка с учётом направления для всех ключей.
+
+        ``sort_servers`` для name/ip игнорирует reverse, а ping всегда
+        ставит «нет данных» в конец — эти случаи разворачиваем вручную.
+        """
+        if key == "players":
+            return srv.sort_servers(rows, key=key, reverse=reverse)
+        out = srv.sort_servers(rows, key=key)
+        if not reverse:
+            return out
+        if key == "ping":
+            known = [s for s in out if s.ping >= 0]
+            unknown = [s for s in out if s.ping < 0]
+            return known[::-1] + unknown
+        return out[::-1]
+
+    def _update_heading_indicators(self) -> None:
+        for col in COLUMNS:
+            base = HEADINGS[col][0]
+            if col == self._indicator_col:
+                base += " ▼" if self._sort_reverse else " ▲"
+            self.tree.heading(col, text=base)
+
+    def _update_tab_badge(self) -> None:
+        """Счётчик серверов в заголовке вкладки."""
+        try:
+            idx = self.app.notebook.index(self.frame)
+            total = len(self.all_servers)
+            text = f"  Серверы · {total}  " if total else "  Серверы  "
+            self.app.notebook.tab(idx, text=text)
+        except Exception:
+            pass
+
+    def on_sort_selected(self) -> None:
+        """Смена сортировки через комбокс — всегда штатное направление."""
+        key = SORT_KEYS.get(self.sort_var.get(), "players")
+        self._sort_key = key
+        self._sort_reverse = self._natural_reverse(key)
+        self._indicator_col = self._column_for(key)
+        self.apply_filters()
+
     def apply_filters(self) -> None:
         if self.source_mode == "internet" and not self.all_servers:
             self.all_servers = self.load_cache()
@@ -217,20 +277,50 @@ class ServersTab:
             hide_empty=self.hide_empty.get(),
         )
         sort_key = SORT_KEYS.get(self.sort_var.get(), "players")
-        self.shown = srv.sort_servers(filtered, key=sort_key)
+        # Направление последнего клика по заголовку сохраняется, пока
+        # сортировка не сменилась на другой ключ (иначе — штатное).
+        if self._sort_key == sort_key:
+            reverse = self._sort_reverse
+        else:
+            reverse = self._natural_reverse(sort_key)
+        self._sort_key = sort_key
+        self._sort_reverse = reverse
+        if self._indicator_col is None:
+            self._indicator_col = self._column_for(sort_key)
+        self.shown = self._sorted_rows(filtered, sort_key, reverse)
+        self._update_heading_indicators()
         self.repopulate()
 
     def sort_by_column(self, column: str) -> None:
+        """Клик по заголовку: первый клик — штатное направление,
+        повторный — обратное (▲/▼ на столбце)."""
         mapping = {"players": "players", "ping": "ping", "hostname": "name",
                    "ip": "ip", "gamemode": "name", "language": "name"}
         key = mapping.get(column, "players")
-        self.shown = srv.sort_servers(self.shown, key=key)
+        if self._sort_key == key:
+            reverse = not self._sort_reverse
+        else:
+            reverse = self._natural_reverse(key)
+        self._sort_key = key
+        self._sort_reverse = reverse
+        self._indicator_col = column
+        # Комбокс синхронизируем (программная смена не вызывает событие).
+        title = next((t for t, k in SORT_KEYS.items() if k == key), None)
+        if title:
+            self.sort_var.set(title)
+        self.shown = self._sorted_rows(self.shown, key, reverse)
+        self._update_heading_indicators()
         self.repopulate()
 
     def repopulate(self) -> None:
         tree = self.tree
+        try:
+            prev_selection = tree.selection()
+        except Exception:
+            prev_selection = ()
         favorites = self.app.store.settings.favorites
         tree.delete(*tree.get_children())
+        inserted: set[str] = set()
         for index, info in enumerate(self.shown[:800]):
             star = "★" if srv.is_favorite(favorites, info.key) else ""
             ping = "—" if info.ping < 0 else str(info.ping)
@@ -243,8 +333,23 @@ class ServersTab:
                 ping,
                 info.address,
             ), tags=(row_tag(index),))
+            inserted.add(info.key)
+        # Сохраняем выделение: иначе оно терялось при каждой клавише
+        # поиска и после «Пингануть» — приходилось выбирать заново.
+        keep = [k for k in prev_selection if k in inserted]
+        if keep:
+            try:
+                tree.selection_set(keep[0])
+            except Exception:
+                pass
+        elif prev_selection:
+            try:
+                tree.selection_clear()
+            except Exception:
+                pass
         total = len(self.shown)
         self.info_label.configure(text=f"Показано: {min(total, 800)} из {total}")
+        self._update_tab_badge()
 
     def _selected(self) -> ServerInfo | None:
         tree = self.tree
@@ -300,11 +405,13 @@ class ServersTab:
                 futures = {
                     pool.submit(querier.ping, i.ip, i.port): i for i in targets
                 }
-                for fut, info in futures.items():
+                for done_count, (fut, info) in enumerate(futures.items(), 1):
                     try:
                         results[info.key] = fut.result()
                     except (QueryError, OSError):
                         results[info.key] = -1
+                    if progress:
+                        progress(done_count, len(targets))
             return results
 
         def done(results: dict[str, int]) -> None:
@@ -315,7 +422,11 @@ class ServersTab:
             ok = sum(1 for v in results.values() if v >= 0)
             self.app.set_status(f"Ответили: {ok}/{len(results)}")
 
-        self.app.runner.submit(work, on_done=done,
+        def on_progress(done_count: int, total: int) -> None:
+            self.app.runner.post(
+                self.app.set_status, f"Пингуем: {done_count}/{total}…")
+
+        self.app.runner.submit(work, on_done=done, on_progress=on_progress,
                                on_error=lambda e: self.app.set_status(str(e)),
                                name="ping-list")
 

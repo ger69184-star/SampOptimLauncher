@@ -20,6 +20,7 @@ class ModsTab:
         self.frame = parent
         self._cancel = threading.Event()
         self._busy = False
+        self._search_seq = 0
         self._tree_cache: dict[str, list[dict]] = {}
         self._remote_results: list[cat.RemoteMod] = []
         self._local_results: list[cat.CatalogItem] = []
@@ -242,12 +243,16 @@ class ModsTab:
             self.app.set_status("Введите запрос для поиска модов")
             return
         self.app.set_status(f"Ищем «{query}»…")
+        self._search_seq += 1
+        seq = self._search_seq
 
         def work() -> tuple[list[cat.CatalogItem], list[cat.RemoteMod]]:
             return cat.search_mods(query, self.app.catalog,
                                    tree_cache=self._tree_cache)
 
         def done(result: tuple[list[cat.CatalogItem], list[cat.RemoteMod]]) -> None:
+            if seq != self._search_seq:
+                return  # устаревший запрос — результат более нового важнее
             local, remote = result
             self._local_results = local
             self._remote_results = remote
@@ -263,7 +268,8 @@ class ModsTab:
                 f"Найдено: {len(local)} в каталоге, {len(remote)} на GitHub")
 
         def error(exc: BaseException) -> None:
-            self.app.set_status(f"Ошибка поиска: {exc}")
+            if seq == self._search_seq:
+                self.app.set_status(f"Ошибка поиска: {exc}")
 
         self.app.runner.submit(work, on_done=done, on_error=error, name="mod-search")
 

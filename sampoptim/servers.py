@@ -7,6 +7,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any
 
+from . import __version__
 from .query import ServerInfo, parse_address
 
 # Основной мастер-лист (сообщество open.mp). Возвращает JSON-массив.
@@ -14,7 +15,7 @@ OPENMP_URL = "https://api.open.mp/servers"
 # Запасной мастер-лист SAMonitor (тоже JSON-массив, другая схема).
 MARKSKI_URL = "http://sam.markski.ar/api/GetAllServers"
 
-USER_AGENT = "SampOptimLauncher/1.0"
+USER_AGENT = f"SampOptimLauncher/{__version__}"
 
 
 class MasterlistError(Exception):
