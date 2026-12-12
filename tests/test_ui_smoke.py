@@ -903,3 +903,32 @@ def test_connect_warns_on_inconsistent_mods(env, monkeypatch):
     _wait(app)
     assert app.dialogs.infos, "предупреждение о модах не показано"
     assert launched, "запуск должен продолжиться несмотря на предупреждение"
+
+
+def test_import_gta_rejects_dst_inside_src(env, monkeypatch):
+    """Цель копирования внутри исходной папки — ошибка, копирования нет."""
+    app = env["app"]
+    src = env["game_dir"]
+    nested = src / "copy"
+    answers = iter([str(src), str(nested)])
+    monkeypatch.setattr(app, "ask_directory", lambda title: next(answers))
+    app.settings_tab.import_gta_from_folder()
+    _wait(app)
+    assert app.dialogs.errors, "ошибка о вложенной папке не показана"
+    assert not nested.exists(), "копирование не должно было начаться"
+
+
+def test_watcher_restart_resets_game_seen(env, monkeypatch):
+    """Новый цикл наблюдения сбрасывает «игра видена»."""
+    app = env["app"]
+    app._game_seen = True
+    monkeypatch.setattr(
+        "sampoptim.app.GameWatcher",
+        type("W", (), {
+            "__init__": lambda self, *a, **kw: None,
+            "start": lambda self: None,
+            "stop": lambda self: None,
+        }),
+    )
+    app._start_watcher()
+    assert app._game_seen is False

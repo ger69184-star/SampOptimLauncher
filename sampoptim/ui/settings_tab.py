@@ -231,8 +231,22 @@ class SettingsTab:
             same = src_p.resolve() == dst_p.resolve()
         except OSError:
             same = False
-        if same or (dst_p / GTA_EXE).is_file():
+        if same:
             self._set_game_path(dst_p)   # уже установлено — просто путь
+            return
+        try:
+            inside = dst_p.resolve().is_relative_to(src_p.resolve())
+        except OSError:
+            inside = False
+        if inside:
+            self.app.show_error(
+                "Установка GTA SA",
+                "Целевая папка находится ВНУТРИ исходной — так копировать "
+                "нельзя (получится бесконечное вложение).\n"
+                "Выберите отдельную папку, лучше на другом диске.")
+            return
+        if (dst_p / GTA_EXE).is_file():
+            self._set_game_path(dst_p)   # там уже есть игра — просто путь
             return
         if dst_p.exists():
             try:

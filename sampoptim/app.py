@@ -442,6 +442,10 @@ class LauncherApp:
     def _start_watcher(self) -> None:
         if self._game_watcher is not None:
             self._game_watcher.stop()
+        # Новый цикл наблюдения — старый статус «игра видена» не врёт:
+        # иначе после незакрытого ватчера неудачный запуск показал бы
+        # ложное «Игра закрыта» вместо диагностики.
+        self._game_seen = False
 
         def on_exited() -> None:
             # Колбэк из фонового потока — возвращаем в Tk.
