@@ -278,3 +278,31 @@ class TestPermissionHint:
         report = manager.install("asi-loader")
         assert not report.ok
         assert "администратор" in report.message
+
+
+class TestConsistencyWarnings:
+    """Моды установлены не полностью — возвращаем понятные подсказки."""
+
+    def test_missing_dependency_reported(self, tmp_path):
+        import json
+
+        from sampoptim.catalog import Catalog
+        from sampoptim.installer import consistency_warnings
+        manifest = tmp_path / "installed.json"
+        manifest.write_text(json.dumps({"components": {"sampfuncs": {}}}),
+                            encoding="utf-8")
+        warns = consistency_warnings(tmp_path, Catalog.load(), manifest)
+        assert warns, "ожидалось предупреждение о нехватке CLEO"
+        assert any("SAMPFUNCS" in w for w in warns)
+        assert any("CLEO" in w for w in warns)
+
+    def test_complete_install_silent(self, tmp_path):
+        import json
+
+        from sampoptim.catalog import Catalog
+        from sampoptim.installer import consistency_warnings
+        manifest = tmp_path / "installed.json"
+        manifest.write_text(json.dumps({"components": {
+            "asi-loader": {}, "cleo": {}, "sampfuncs": {}}}),
+            encoding="utf-8")
+        assert consistency_warnings(tmp_path, Catalog.load(), manifest) == []

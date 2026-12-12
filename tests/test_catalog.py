@@ -36,6 +36,12 @@ class TestBundledCatalog:
         assert "moonloader" in item.requires
         assert "sampfuncs" in item.requires
 
+    def test_sampfuncs_requires_cleo(self, catalog: Catalog):
+        """SAMPFUNCS по документации требует CLEO 4.1+ — без него не грузится."""
+        item = catalog.component("sampfuncs")
+        assert "asi-loader" in item.requires
+        assert "cleo" in item.requires
+
     def test_dependency_tree_orders_deps_first(self, catalog: Catalog):
         order = catalog.dependency_tree("fixes")
         assert order[0] == "asi-loader"

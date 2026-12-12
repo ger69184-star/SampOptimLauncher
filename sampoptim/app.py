@@ -20,6 +20,7 @@ from .game import (
     restore_power_plan,
     set_idle_priority,
     switch_to_performance_power_plan,
+    validate_nickname,
 )
 from .query import ServerInfo
 from .recorder import ScreenRecorder
@@ -369,6 +370,40 @@ class LauncherApp:
                 except Exception:
                     pass
             return
+
+        # Ник проверяем ДО запуска: сервер отклоняет его сразу же
+        # (CONNECTION REJECTED: Unacceptable NickName) — лучше сказать
+        # об этом в лаунчере, чем молча уходить в «чёрный экран» игры.
+        settings = self.store.settings
+        nick_err = validate_nickname(settings.nickname)
+        if nick_err:
+            self.show_error(
+                "Недопустимый ник",
+                f"Ник «{settings.nickname}»: {nick_err}.\n"
+                "Серверы SA-MP принимают только латиницу и цифры "
+                "(3–20 символов). Исправьте ник в настройках "
+                "(вкладка «Настройки»).",
+            )
+            return
+
+        # Подсказки о несогласованных модах: например, SAMPFUNCS без CLEO
+        # молча не загрузится — игрок не увидит заставку и решит, что
+        # «мод не работает». Запуск не блокируем, но говорим явно.
+        hints: list[str] = []
+        try:
+            from .installer import consistency_warnings
+            hints.extend(consistency_warnings(game_dir, self.catalog))
+        except Exception:
+            pass
+        if settings.optimize.fps_overlay:
+            from .paths import optimizer_script_path
+            if not optimizer_script_path(game_dir).is_file():
+                hints.append(
+                    "Включён оверлей FPS, но скрипт sampoptim.lua не "
+                    "установлен: вкладка «Оптимизация» → «Установить скрипт»."
+                )
+        if hints:
+            self.show_info("Проверка перед запуском", "\n".join(hints))
 
         if info.password and password is None:
             password = self.ask_string(

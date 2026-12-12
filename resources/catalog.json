@@ -48,13 +48,13 @@
     {
       "id": "sampfuncs",
       "name": "SAMPFUNCS",
-      "description": "Плагин с расширенным API для скриптов. Нужен для продвинутых модов и фиксов (например, akacross/fixes).",
+      "description": "Плагин с расширенным API для скриптов. Нужен для продвинутых модов и фиксов (например, akacross/fixes). Требует CLEO и ASI Loader (ставятся автоматически). Сборка для SA-MP 0.3.7-R1 — на несовместимой версии клиента заставка SAMPFUNCS не появится.",
       "category": "core",
       "kind": "github_zip",
       "repo": "ins1x/samp-essentials",
       "ref": "main",
       "size_hint": "~1.7 МБ",
-      "requires": ["asi-loader"],
+      "requires": ["asi-loader", "cleo"],
       "install": {
         "strip_top": true,
         "entries": [{"from": "SAMPFUNCS.asi", "to": "SAMPFUNCS.asi"}]

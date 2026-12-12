@@ -318,3 +318,25 @@ class TestResolveIpv4:
         cmd = game.build_samp_command(Path("/game"), info, "Nick")
         assert cmd[1] == "9.9.9.9:7777"
         assert cmd[2:4] == ["-n", "Nick"]
+
+
+class TestValidateNickname:
+    @pytest.mark.parametrize("nick", [
+        "Player", "Kolyan_01", "A B", "x-y.z[1]", "  Okay  ",
+    ])
+    def test_valid(self, nick: str):
+        assert game.validate_nickname(nick) is None
+
+    @pytest.mark.parametrize("nick,part", [
+        ("Колян", "латиниц"),        # кириллица — причина Unacceptable NickName
+        ("Игрок1", "латиниц"),
+        ("ab", "3 символ"),          # слишком короткий
+        ("a" * 21, "20"),            # слишком длинный
+        ("nick!", "латиниц"),        # недопустимый знак
+        ("", "3 символ"),            # пустой
+        ("   ", "3 символ"),         # один пробелы
+    ])
+    def test_invalid(self, nick: str, part: str):
+        err = game.validate_nickname(nick)
+        assert err is not None
+        assert part in err

@@ -52,6 +52,24 @@ def resolve_ipv4(host: str) -> str:
         ) from exc
 
 
+def validate_nickname(nick: str) -> str | None:
+    """Причина, по которой сервер отклонит ник (None — ник годен).
+
+    Правила SA-MP: 3–20 символов, только латиница a-z A-Z, цифры 0-9
+    и знаки ``_ [ ] . -`` плюс пробел. Кириллица — самая частая причина
+    CONNECTION REJECTED: Unacceptable NickName.
+    """
+    n = (nick or "").strip()
+    if len(n) < 3:
+        return "нужно минимум 3 символа"
+    if len(n) > 20:
+        return "не больше 20 символов"
+    if not all(ch.isascii() and (ch.isalnum() or ch in "_[]-. ") for ch in n):
+        return ("разрешена только латиница (a-z, A-Z), цифры (0-9) "
+                "и знаки _ [ ] . - плюс пробел")
+    return None
+
+
 def build_samp_command(game_dir: Path, server: ServerInfo | None,
                        nickname: str, password: str = "") -> list[str]:
     """Собирает командную строку samp.exe.

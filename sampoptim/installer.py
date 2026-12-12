@@ -456,3 +456,36 @@ def _is_excluded(rel_inside: str, exclude: list[str]) -> bool:
 def _now() -> str:
     import time
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def consistency_warnings(game_dir: Path, catalog: Catalog,
+                         manifest_path: Path | None = None) -> list[str]:
+    """Несогласованность установленных компонентов по манифесту.
+
+    Например, SAMPFUNCS мог быть установлен раньше, чем в каталоге
+    появился CLEO: без него SAMPFUNCS молча не загрузится — игрок не
+    увидит фирменную заставку и решит, что «мод не работает».
+    """
+    try:
+        mgr = InstallManager(Path(game_dir), catalog, manifest_path)
+        installed = set(mgr.installed_ids())
+    except Exception:
+        return []
+    out: list[str] = []
+    for cid in sorted(installed):
+        try:
+            item = catalog.component(cid)
+        except Exception:
+            continue
+        for req in item.requires:
+            if req in installed:
+                continue
+            try:
+                req_name = catalog.component(req).name
+            except Exception:
+                req_name = req
+            out.append(
+                f"«{item.name}» установлен, а «{req_name}» — нет: "
+                "без него не заработает."
+            )
+    return out

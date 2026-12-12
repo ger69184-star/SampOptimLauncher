@@ -848,3 +848,58 @@ class TestPolish:
         assert app.dialogs.errors, "ошибка не показана"
         assert not app.store.settings.game_dir or \
             app.store.settings.game_dir != str(empty)
+
+
+def test_settings_save_rejects_bad_nick(env):
+    """Сохранение настроек с кириллическим ником блокируется с ошибкой."""
+    app = env["app"]
+    tab = app.settings_tab
+    before = app.store.settings.nickname
+    tab.nick_var.set("Колян")
+    tab.save()
+    assert app.dialogs.errors, "ошибка валидации ника не показана"
+    assert app.store.settings.nickname == before
+
+
+def test_connect_rejects_bad_nick(env, monkeypatch):
+    """Подключение с кириллическим ником не запускает игру — показана ошибка."""
+    app = env["app"]
+    app.store.settings.game_dir = str(env["game_dir"])
+    app.store.settings.nickname = "Колян"
+    launched: list = []
+    monkeypatch.setattr(
+        "sampoptim.app.launch_game",
+        lambda *a, **k: launched.append(a),
+    )
+    app.connect_to_server(_server("1.2.3.4", "BadNick"))
+    _wait(app)
+    assert app.dialogs.errors, "ошибка валидации ника не показана"
+    assert not launched, "игра не должна запускаться с невалидным ником"
+
+
+def test_connect_warns_on_inconsistent_mods(env, monkeypatch):
+    """Несогласованные моды (SAMPFUNCS без CLEO) — предупреждение,
+    но запуск игры продолжается."""
+    app = env["app"]
+    app.store.settings.game_dir = str(env["game_dir"])
+    launched: list = []
+    monkeypatch.setattr(
+        "sampoptim.app.launch_game",
+        lambda *a, **k: launched.append(a) or object(),
+    )
+    monkeypatch.setattr(
+        "sampoptim.app.GameWatcher",
+        type("W", (), {
+            "__init__": lambda self, **kw: None,
+            "start": lambda self: None,
+            "stop": lambda self: None,
+        }),
+    )
+    monkeypatch.setattr(
+        "sampoptim.installer.consistency_warnings",
+        lambda *a, **k: ["«SAMPFUNCS» установлен, а «CLEO» — нет"],
+    )
+    app.connect_to_server(_server("1.2.3.4", "Warned"))
+    _wait(app)
+    assert app.dialogs.infos, "предупреждение о модах не показано"
+    assert launched, "запуск должен продолжиться несмотря на предупреждение"

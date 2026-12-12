@@ -136,7 +136,7 @@ class Settings:
     rec_quality: int = 90
 
     def validate(self) -> Settings:
-        self.nickname = str(self.nickname or "").strip()[:24] or "Player"
+        self.nickname = str(self.nickname or "").strip()[:20] or "Player"
         try:
             self.refresh_interval = int(_clamp(int(self.refresh_interval), 15, 3600))
         except (TypeError, ValueError):

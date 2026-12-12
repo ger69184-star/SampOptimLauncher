@@ -57,10 +57,11 @@ class TestSettings:
         assert s.optimize.preset == "balanced"
 
     def test_nickname_truncated(self):
+        # SA-MP принимает максимум 20 символов — раньше было 24.
         s = Settings(nickname=" " + "x" * 50)
         s.validate()
-        assert len(s.nickname) <= 24
-        assert s.nickname == "x" * 24
+        assert len(s.nickname) <= 20
+        assert s.nickname == "x" * 20
 
     def test_empty_nickname_fallback(self):
         s = Settings(nickname="   ")

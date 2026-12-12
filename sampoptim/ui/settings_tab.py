@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..game import validate_nickname
 from ..paths import GTA_EXE, SAMP_EXE, data_dir, find_game_dir
 
 if TYPE_CHECKING:
@@ -288,9 +289,20 @@ class SettingsTab:
         self._update_game_status()
 
     def save(self) -> None:
+        nick = self.nick_var.get().strip() or "Player"
+        nick_err = validate_nickname(nick)
+        if nick_err:
+            self.app.show_error(
+                "Недопустимый ник",
+                f"Ник «{nick}»: {nick_err}.\n"
+                "Серверы SA-MP принимают только латиницу, цифры и "
+                "знаки _ [ ] . - (3–20 символов). Исправьте ник "
+                "и сохраните настройки снова.",
+            )
+            return
         s = self.app.store.settings
         s.game_dir = self.game_var.get().strip()
-        s.nickname = self.nick_var.get().strip() or "Player"
+        s.nickname = nick
         s.hide_on_game_start = bool(self.hide_var.get())
         s.auto_refresh_servers = bool(self.autorefresh_var.get())
         s.low_priority_when_idle = bool(self.lowpri_var.get())
