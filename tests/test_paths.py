@@ -86,3 +86,23 @@ class TestDriveCandidates:
             for c in cands
         )
         assert any(str(c) == "E:\\Games\\GTA San Andreas" for c in cands)
+
+
+class TestScanForGame:
+    """Глубокий автопоиск: игра может лежать на уровень ниже кандидата."""
+
+    def test_nested_layout(self, tmp_path):
+        from sampoptim.paths import scan_for_game
+        deep = tmp_path / "GTA San Andreas" / "SAMP"
+        deep.mkdir(parents=True)
+        (deep / "gta_sa.exe").write_bytes(b"MZ")
+
+        assert scan_for_game(tmp_path, depth=2) == deep
+        assert scan_for_game(tmp_path, depth=1) is None
+        assert scan_for_game(deep.parent, depth=1) == deep
+        assert scan_for_game(deep, depth=0) == deep
+
+    def test_no_game_returns_none(self, tmp_path):
+        from sampoptim.paths import scan_for_game
+        (tmp_path / "SomeFolder").mkdir()
+        assert scan_for_game(tmp_path, depth=3) is None

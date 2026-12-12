@@ -159,3 +159,34 @@ class TestSearchMods:
         assert calls_after_first > 0
         cat.search_mods("cool", catalog, tree_cache=cache)
         assert calls["n"] == calls_after_first
+
+
+class TestFetchFileMirror:
+    """При недоступности api.github.com моды берутся с CDN-зеркала."""
+
+    def test_jsdelivr_fallback(self, monkeypatch):
+        from sampoptim import github
+        calls: list[str] = []
+
+        def fake_request(url, accept=None, timeout=20.0):
+            calls.append(url)
+            if "api.github.com" in url:
+                raise github.GitHubNetworkError("заблокировано")
+            return b"-- lua --"
+
+        monkeypatch.setattr(github, "_request", fake_request)
+        data = github.fetch_file("ins1x/moonloader-scripts",
+                                 "uif-fixes/noPostFX.lua")
+        assert data == b"-- lua --"
+        assert any("cdn.jsdelivr.net" in u for u in calls)
+        assert calls[1].endswith("@main/uif-fixes/noPostFX.lua")
+
+    def test_fallback_failure_raises_original(self, monkeypatch):
+        from sampoptim import github
+
+        def fake_request(url, accept=None, timeout=20.0):
+            raise github.GitHubNetworkError("сеть недоступна")
+
+        monkeypatch.setattr(github, "_request", fake_request)
+        with pytest.raises(github.GitHubNetworkError, match="сеть недоступна"):
+            github.fetch_file("owner/repo", "file.lua")

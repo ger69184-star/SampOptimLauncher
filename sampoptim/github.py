@@ -25,6 +25,10 @@ class GitHubError(Exception):
     pass
 
 
+class GitHubNetworkError(GitHubError):
+    """Сетевая ошибка: GitHub может быть недоступен из некоторых сетей."""
+
+
 def _request(url: str, accept: str | None = None, timeout: float = 20.0) -> bytes:
     headers = {"User-Agent": USER_AGENT, "Accept": accept or "application/vnd.github+json"}
     request = urllib.request.Request(url, headers=headers)
@@ -36,7 +40,11 @@ def _request(url: str, accept: str | None = None, timeout: float = 20.0) -> byte
             raise GitHubError("GitHub: превышен лимит запросов, попробуйте позже") from exc
         raise GitHubError(f"GitHub HTTP {exc.code}: {url}") from exc
     except OSError as exc:
-        raise GitHubError(f"Ошибка сети при обращении к GitHub: {exc}") from exc
+        raise GitHubNetworkError(
+            f"Ошибка сети при обращении к GitHub: {exc} — "
+            "возможно, GitHub недоступен из вашей сети (попробуйте позже "
+            "или включите VPN)"
+        ) from exc
 
 
 def _request_json(url: str, timeout: float = 20.0) -> Any:
@@ -96,14 +104,40 @@ def repo_zip_url(repo: str, ref: str = "HEAD") -> str:
     return f"https://codeload.github.com/{owner}/{name}/zip/{urllib.parse.quote(ref)}"
 
 
+def _fetch_file_jsdelivr(owner: str, name: str, path: str,
+                         ref: str) -> bytes | None:
+    """Файл через CDN jsDelivr — доступен там, где api.github.com закрыт.
+
+    Возвращает None, если зеркало тоже не ответило (или файла нет).
+    """
+    quoted = "/".join(urllib.parse.quote(part) for part in path.split("/"))
+    refs = [ref] if ref and ref not in ("HEAD", "") else ["main", "master"]
+    for branch in refs:
+        url = (f"https://cdn.jsdelivr.net/gh/{owner}/{name}"
+               f"@{urllib.parse.quote(branch)}/{quoted}")
+        try:
+            data = _request(url)
+        except GitHubError:
+            continue
+        if data:
+            return data
+    return None
+
+
 def fetch_file(repo: str, path: str, ref: str = "HEAD") -> bytes:
-    """Сырой файл из репозитория через contents API (Accept: raw)."""
+    """Сырой файл из репозитория: contents API, при сбое — зеркало jsDelivr."""
     owner, name = split_repo(repo)
     quoted = "/".join(urllib.parse.quote(part) for part in path.split("/"))
     url = f"{API_ROOT}/repos/{owner}/{name}/contents/{quoted}"
     if ref and ref != "HEAD":
         url += "?ref=" + urllib.parse.quote(ref)
-    return _request(url, accept=RAW_ACCEPT)
+    try:
+        return _request(url, accept=RAW_ACCEPT)
+    except GitHubError as exc:
+        data = _fetch_file_jsdelivr(owner, name, path, ref)
+        if data:
+            return data
+        raise exc
 
 
 def search_repositories(query: str, limit: int = 20,

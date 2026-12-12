@@ -291,3 +291,30 @@ class TestParsePcoreMask:
         data = (self._entry(0, 2) + self._entry(1, 1) + self._entry(2, 0))
         mask, hybrid = game.parse_pcore_mask(data)
         assert hybrid is True and mask == 0b001
+
+
+class TestResolveIpv4:
+    """samp.exe парсит первый аргумент строго как IPv4 — домены разрешаем."""
+
+    def test_ipv4_passthrough(self):
+        assert game.resolve_ipv4("1.2.3.4") == "1.2.3.4"
+
+    def test_hostname_resolved(self, monkeypatch):
+        monkeypatch.setattr(game.socket, "gethostbyname",
+                            lambda h: "9.9.9.9")
+        assert game.resolve_ipv4("one.moster.ru") == "9.9.9.9"
+
+    def test_hostname_failure_raises(self, monkeypatch):
+        def boom(_host):
+            raise OSError("nxdomain")
+        monkeypatch.setattr(game.socket, "gethostbyname", boom)
+        with pytest.raises(ValueError, match="разрешить"):
+            game.resolve_ipv4("nope.invalid")
+
+    def test_command_contains_resolved_ip(self, monkeypatch):
+        monkeypatch.setattr(game.socket, "gethostbyname",
+                            lambda h: "9.9.9.9")
+        info = ServerInfo(ip="one.moster.ru", port=7777)
+        cmd = game.build_samp_command(Path("/game"), info, "Nick")
+        assert cmd[1] == "9.9.9.9:7777"
+        assert cmd[2:4] == ["-n", "Nick"]

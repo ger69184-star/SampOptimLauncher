@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -30,17 +31,39 @@ SHOW_REQUEST_FILE = "show.request"
 # Команда запуска
 # ---------------------------------------------------------------------------
 
+def resolve_ipv4(host: str) -> str:
+    """Приводит адрес сервера к IPv4 — samp.exe понимает только его.
+
+    Первый аргумент командной строки SA-MP парсится строго как IPv4
+    (см. open.mp forum: иначе клиент пытается подключиться к «:7777»).
+    Доменные имена (one.moster.ru) разрешаем заранее.
+    """
+    try:
+        socket.inet_aton(host)
+        return host                      # уже IPv4 — без сети
+    except OSError:
+        pass
+    try:
+        return socket.gethostbyname(host)
+    except OSError as exc:
+        raise ValueError(
+            f"Не удалось разрешить имя сервера «{host}» — "
+            "проверьте адрес или подключение к интернету"
+        ) from exc
+
+
 def build_samp_command(game_dir: Path, server: ServerInfo | None,
                        nickname: str, password: str = "") -> list[str]:
     """Собирает командную строку samp.exe.
 
-    SA-MP принимает первый аргумент вида ``ip:port`` и опции
+    SA-MP принимает первый аргумент вида ``ip:port`` (только IPv4 —
+    домены заранее разрешаются в ``resolve_ipv4``) и опции
     ``-n ник`` / ``-z пароль`` (проверено на 0.3.7).
     """
     samp = Path(game_dir) / SAMP_EXE
     cmd = [str(samp)]
     if server is not None:
-        cmd.append(f"{server.ip}:{server.port}")
+        cmd.append(f"{resolve_ipv4(server.ip)}:{server.port}")
     cmd += ["-n", nickname or "Player"]
     if password:
         cmd += ["-z", password]
@@ -126,7 +149,7 @@ class GameWatcher:
 
     def __init__(self, on_game_exited: Callable[[], None],
                  interval: float = 2.0,
-                 appear_timeout: float = 120.0,
+                 appear_timeout: float = 30.0,
                  on_game_appeared: Callable[[], None] | None = None) -> None:
         self.on_game_exited = on_game_exited
         self.on_game_appeared = on_game_appeared

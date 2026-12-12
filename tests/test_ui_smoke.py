@@ -199,6 +199,7 @@ class TestServersTab:
         class FakeWatcher:
             def __init__(self, on_exited, **kw):
                 self.on_exited = on_exited
+                self.on_appeared = kw.get("on_game_appeared")
                 watchers.append(self)
 
             def start(self):
@@ -213,14 +214,50 @@ class TestServersTab:
         app.connect_to_server(info)
         _wait(app)
         assert launched.get("ok") is True
-        assert env["root"].state() == "withdrawn", "окно не скрылось"
         assert watchers, "наблюдатель за игрой не запущен"
+        # Окно ещё видно: скрываем только когда игра реально появилась.
+        assert env["root"].state() == "normal", "окно скрылось до запуска игры"
+
+        watchers[0].on_appeared()
+        _wait(app)
+        assert env["root"].state() == "withdrawn", "окно не скрылось"
 
         # Игра завершилась → окно возвращается.
         watchers[0].on_exited()
         _wait(app)
         assert env["root"].state() == "normal"
         assert "закрыта" in app.status_label.cget("text")
+
+    def test_connect_game_never_appeared_reports(self, env, monkeypatch):
+        """Игра не появилась → окно остаётся и объясняет причину."""
+        app = env["app"]
+        app.store.settings.game_dir = str(env["game_dir"])
+        app.store.settings.hide_on_game_start = True
+        app.store.save()
+        monkeypatch.setattr("sampoptim.app.launch_game",
+                            lambda *a, **k: object())
+        watchers = []
+
+        class FakeWatcher:
+            def __init__(self, on_exited, **kw):
+                self.on_exited = on_exited
+                watchers.append(self)
+
+            def start(self):
+                pass
+
+            def stop(self):
+                pass
+
+        monkeypatch.setattr("sampoptim.app.GameWatcher", FakeWatcher)
+        app.connect_to_server(_server("6.6.6.6", "Ghost"))
+        _wait(app)
+        assert env["root"].state() == "normal"
+        watchers[0].on_exited()   # таймаут: игра так и не появилась
+        _wait(app)
+        assert env["root"].state() == "normal"
+        text = app.status_label.cget("text")
+        assert "не запустилась" in text
 
     def test_connect_without_game_dir_goes_to_settings(self, env):
         app = env["app"]
@@ -785,3 +822,29 @@ class TestPolish:
         env["root"].run_after()
         assert calls == [1]
         assert tab._filter_job is None
+
+    def test_import_gta_from_folder(self, env, monkeypatch, tmp_path):
+        """Импорт GTA SA из папки: копирование + сохранение пути."""
+        app = env["app"]
+        src = env["game_dir"]                    # фейковая GTA + SA-MP
+        dst = tmp_path / "GTA New"
+        dst.mkdir()
+        answers = iter([str(src), str(dst)])
+        monkeypatch.setattr(app, "ask_directory", lambda title: next(answers))
+        app.settings_tab.import_gta_from_folder()
+        _wait(app)
+        assert (dst / "gta_sa.exe").is_file()
+        assert (dst / "samp.exe").is_file()
+        assert app.store.settings.game_dir == str(dst)
+
+    def test_import_gta_rejects_folder_without_game(self, env, monkeypatch,
+                                                    tmp_path):
+        app = env["app"]
+        empty = tmp_path / "not-a-game"
+        empty.mkdir()
+        monkeypatch.setattr(app, "ask_directory", lambda title: str(empty))
+        app.settings_tab.import_gta_from_folder()
+        _wait(app)
+        assert app.dialogs.errors, "ошибка не показана"
+        assert not app.store.settings.game_dir or \
+            app.store.settings.game_dir != str(empty)

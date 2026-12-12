@@ -161,6 +161,12 @@ class InstallManager:
                 installed_now += count
             return InstallReport(component_id, True, files=installed_now,
                                  message="Установлено")
+        except PermissionError:
+            # Папка игры защищена (например, C:\ без прав администратора).
+            return InstallReport(
+                component_id, False,
+                message="Нет прав на запись в папку игры — запустите "
+                        "лаунчер от администратора")
         except (InstallError, DownloadError, github.GitHubError, OSError) as exc:
             return InstallReport(component_id, False, message=str(exc))
 

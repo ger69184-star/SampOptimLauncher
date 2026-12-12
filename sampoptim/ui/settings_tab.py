@@ -39,6 +39,17 @@ class SettingsTab:
         self.game_status = ttk.Label(box, text="", style="Dim.TLabel")
         self.game_status.pack(anchor="w")
 
+        gta_row = ttk.Frame(box)
+        gta_row.pack(fill="x", pady=(2, 4))
+        ttk.Button(gta_row, text="Установить GTA SA из папки…",
+                   command=self.import_gta_from_folder).pack(side="left")
+        ttk.Label(
+            gta_row,
+            text="GTA SA не входит в лаунчер: купите игру (Steam / Rockstar) "
+                 "или скопируйте свою копию из уже установленной папки",
+            style="Dim.TLabel", wraplength=480,
+        ).pack(side="left", padx=10)
+
         # Ник
         row = ttk.Frame(box)
         row.pack(fill="x", pady=6)
@@ -191,6 +202,80 @@ class SettingsTab:
         if directory:
             self.game_var.set(directory)
             self._update_game_status()
+
+    # --------------------------------------------------- установка GTA SA
+
+    def import_gta_from_folder(self) -> None:
+        """Копирует GTA SA из существующей папки и ставит путь к игре.
+
+        Лаунчер не распространяет игру: переносится копия, которая уже
+        есть у пользователя (флешка, старая установка, другой диск).
+        """
+        src = self.app.ask_directory(
+            "Папка, в которой уже есть GTA San Andreas (gta_sa.exe)")
+        if not src:
+            return
+        src_p = Path(src)
+        if not (src_p / GTA_EXE).is_file():
+            self.app.show_error(
+                "Установка GTA SA",
+                f"В папке нет {GTA_EXE}:\n{src}\n\nВыберите папку с игрой.")
+            return
+        dst = self.app.ask_directory(
+            "Куда скопировать игру (новая пустая папка)")
+        if not dst:
+            return
+        dst_p = Path(dst)
+        try:
+            same = src_p.resolve() == dst_p.resolve()
+        except OSError:
+            same = False
+        if same or (dst_p / GTA_EXE).is_file():
+            self._set_game_path(dst_p)   # уже установлено — просто путь
+            return
+        if dst_p.exists():
+            try:
+                not_empty = any(dst_p.iterdir())
+            except OSError:
+                not_empty = True
+            if not_empty:
+                self.app.show_error(
+                    "Установка GTA SA",
+                    "Целевая папка не пуста.\nСоздайте новую пустую папку.")
+                return
+
+        self.status.configure(text="Копирование игры…")
+        self.app.set_status("Копирование GTA SA — может занять несколько минут")
+
+        def work() -> str:
+            import shutil
+            shutil.copytree(src_p, dst_p, dirs_exist_ok=True)
+            return str(dst_p)
+
+        def done(path_str: str) -> None:
+            self._set_game_path(Path(path_str))
+            if (Path(path_str) / SAMP_EXE).is_file():
+                self.status.configure(text="✓ GTA SA скопирована, путь установлен")
+                self.app.set_status("GTA SA установлена — путь к игре сохранён")
+            else:
+                self.status.configure(text="✓ Путь установлен, но нет samp.exe")
+                self.app.set_status(
+                    "GTA SA скопирована, но SA-MP не найден — переустановите "
+                    "лаунчер с выбором этой папки")
+
+        def error(exc: BaseException) -> None:
+            self.status.configure(text=f"Ошибка: {exc}")
+            self.app.show_error("Установка GTA SA", str(exc))
+
+        self.app.runner.submit(work, on_done=done, on_error=error,
+                               name="gta-import")
+
+    def _set_game_path(self, path: Path) -> None:
+        s = self.app.store.settings
+        s.game_dir = str(path)
+        self.app.store.save()
+        self.load_from_settings()
+        self.app.on_settings_saved()
 
     def autodetect_game(self) -> None:
         found = find_game_dir()

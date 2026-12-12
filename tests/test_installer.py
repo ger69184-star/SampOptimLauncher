@@ -266,3 +266,15 @@ class TestLiveGitHubInstall:
         assert (game / "MoonLoader.asi").stat().st_size > 1_000_000
         assert (game / "lua51.dll").exists()
         assert (game / "vorbisFile.dll").exists()
+
+
+class TestPermissionHint:
+    def test_permission_error_gives_admin_hint(self, manager: InstallManager,
+                                               monkeypatch):
+        """Папка игры без прав на запись → понятная подсказка, а не стек."""
+        def boom(*_a, **_k):
+            raise PermissionError(13, "access denied")
+        monkeypatch.setattr("sampoptim.installer.download_zip", boom)
+        report = manager.install("asi-loader")
+        assert not report.ok
+        assert "администратор" in report.message

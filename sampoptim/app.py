@@ -138,6 +138,7 @@ class LauncherApp:
         self.optimize_tab: Any = None
         self.settings_tab: Any = None
         self._game_watcher: GameWatcher | None = None
+        self._game_seen = False
         self._auto_refresh_job: str | None = None
         self._closing = False
         self.custom_tab: Any = None
@@ -385,23 +386,19 @@ class LauncherApp:
         if self.servers_tab is not None:
             self.servers_tab.update_quick_links()
 
-        hide = bool(settings.hide_on_game_start)
-        if hide:
-            self.hide_window()
-            if settings.low_priority_when_idle:
-                set_idle_priority(True)
+        # Окно НЕ скрываем заранее: прячем только когда игра реально
+        # появилась — иначе при неудачном запуске пользователь видит
+        # «проваленный» исчезнувший лаунчер без каких-либо объяснений.
         self.set_status(f"Запуск: {info.hostname or info.address}…")
 
         def work() -> Any:
             return launch_game(game_dir, info, settings.nickname, password or "")
 
         def done(_proc: Any) -> None:
-            self.set_status("Игра запущена. Лаунчер скрыт — вернётся после выхода из игры.")
+            self.set_status("Запускаю игру…")
             self._start_watcher()
 
         def error(exc: BaseException) -> None:
-            if hide:
-                self.show_window()
             self.set_status(f"Не удалось запустить: {exc}")
             self.show_error("Ошибка запуска", str(exc))
 
@@ -420,7 +417,9 @@ class LauncherApp:
         self._game_watcher.start()
 
     def _on_game_appeared(self) -> None:
-        """Из потока наблюдателя: игра запущена → CPU-буст и питание."""
+        """Из потока наблюдателя: игра появилась → скрыть окно и буст."""
+        self._game_seen = True
+        self.runner.post(self._on_game_appeared_ui)
         if not self.store.settings.optimize.cpu_boost:
             return
         report = boost_running_game()
@@ -433,11 +432,29 @@ class LauncherApp:
             text += ", схема питания на максимум"
             self.runner.post(self.set_status, text)
 
+    def _on_game_appeared_ui(self) -> None:
+        """Скрытие окна — только когда игра действительно запущена."""
+        if self.store.settings.hide_on_game_start:
+            self.hide_window()
+            if self.store.settings.low_priority_when_idle:
+                set_idle_priority(True)
+            self.set_status(
+                "Игра запущена — лаунчер скрыт, вернётся после выхода из игры.")
+        else:
+            self.set_status("Игра запущена")
+
     def _on_game_exited(self) -> None:
         self._game_watcher = None
+        seen = self._game_seen
+        self._game_seen = False
         restore_power_plan()  # вернуть схему питания, как была
         set_idle_priority(False)
-        if self.store.settings.hide_on_game_start:
+        if not seen:
+            # Игра так и не появилась (или крашнулась быстрее опроса).
+            self.show_window(
+                "Игра не запустилась — проверьте путь к GTA SA, версию "
+                "игры (нужна 1.0 US/EU) и антивирус.")
+        elif self.store.settings.hide_on_game_start:
             self.show_window("Игра закрыта — лаунчер снова виден")
         else:
             self.set_status("Игра закрыта")
@@ -471,20 +488,15 @@ class LauncherApp:
             self.set_status("Путь к игре не задан")
             return
         settings = self.store.settings
-        if settings.hide_on_game_start:
-            self.hide_window()
-            if settings.low_priority_when_idle:
-                set_idle_priority(True)
 
         def work() -> Any:
             return launch_game(game_dir, None, settings.nickname)
 
         def done(_proc: Any) -> None:
-            self.set_status("Игра запущена")
+            self.set_status("Запускаю игру…")
             self._start_watcher()
 
         def error(exc: BaseException) -> None:
-            self.show_window()
             self.set_status(f"Ошибка: {exc}")
 
         self.runner.submit(work, on_done=done, on_error=error, name="launch-sp")

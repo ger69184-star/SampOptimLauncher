@@ -205,8 +205,56 @@ def is_game_dir(path: Path | str | None) -> bool:
     return (p / GTA_EXE).is_file() and (p / SAMP_EXE).is_file()
 
 
+def _dir_looks_like_gta(name: str) -> bool:
+    """Имя каталога похоже на GTA San Andreas (для сканирования дисков)."""
+    lowered = name.lower()
+    return "gta" in lowered or "san andreas" in lowered or "grand theft" in lowered
+
+
+def scan_for_game(root: Path, depth: int = 1) -> Path | None:
+    """Ищет ``gta_sa.exe`` в root и в подкаталогах (не глубже depth).
+
+    Нужен для нестандартных раскладок вида ``C:\\GTA San Andreas\\SAMP``:
+    типовые кандидаты проверяют только сам каталог, а игра лежит уровнем ниже.
+    """
+    try:
+        if (root / GTA_EXE).is_file():
+            return root
+    except OSError:
+        return None
+    if depth <= 0:
+        return None
+    try:
+        subs = [p for p in root.iterdir() if p.is_dir()]
+    except OSError:
+        return None
+    for sub in subs:
+        found = scan_for_game(sub, depth - 1)
+        if found is not None:
+            return found
+    return None
+
+
+def _drive_deep_candidates() -> list[Path]:
+    """Каталоги с «GTA»-подобным именем в корнях дисков (Windows)."""
+    if sys.platform != "win32":
+        return []
+    out: list[Path] = []
+    for i in range(26):
+        root = Path(f"{chr(ord('A') + i)}:\\")
+        try:
+            if not root.is_dir():
+                continue
+            for child in root.iterdir():
+                if child.is_dir() and _dir_looks_like_gta(child.name):
+                    out.append(child)
+        except OSError:
+            continue
+    return out
+
+
 def find_game_dir() -> Path | None:
-    """Автопоиск каталога игры: реестр → Steam-библиотеки → типовые пути.
+    """Автопоиск каталога игры: реестр → Steam → типовые пути → скан дисков.
 
     Достаточно ``gta_sa.exe``: SA-MP может быть установлен позже — например,
     при удалении лаунчера нужно восстанавливать моды даже без samp.exe.
@@ -228,6 +276,17 @@ def find_game_dir() -> Path | None:
         seen.add(resolved)
         if (resolved / GTA_EXE).is_file():
             return resolved
+        # Не нашли в самом каталоге — смотрим на уровень ниже
+        # (например, C:\\GTA San Andreas\\SAMP\\gta_sa.exe).
+        if resolved.is_dir():
+            found = scan_for_game(resolved, depth=1)
+            if found is not None:
+                return found
+    # Корни дисков: папки с «GTA»-подобным именем + их подкаталоги.
+    for cand in _drive_deep_candidates():
+        found = scan_for_game(cand, depth=2)
+        if found is not None:
+            return found
     return None
 
 
