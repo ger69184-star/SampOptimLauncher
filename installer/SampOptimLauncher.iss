@@ -3,7 +3,7 @@
 ; Требуется Inno Setup 6+ (https://jrsoftware.org/).
 
 #define MyAppName "SampOptimLauncher"
-#define MyAppVersion "1.1.2"
+#define MyAppVersion "1.1.3"
 #define MyAppPublisher "SampOptim"
 #define MyAppURL "https://github.com/ger69184-star/SampOptimLauncher"
 #define MyAppExeName "SampOptimLauncher.exe"
