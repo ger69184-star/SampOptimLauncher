@@ -88,6 +88,9 @@ var
   SampInstallerPath: String;
   { 'already' | 'bad-dir' | 'download-failed' | '' }
   SampSkipReason: String;
+  { Обновление поверх установленного лаунчера → установщик удалит себя. }
+  AlreadyInstalled: Boolean;
+  SelfDelete: Boolean;
 
 function IsValidGtaDir(const Dir: String): Boolean;
 begin
@@ -347,7 +350,14 @@ var
   GtaDir, Args: String;
   ShowCmd: Integer;
 begin
+  if CurStep = ssInstall then begin
+    { Копирование файлов ещё не начиналось — проверяем прошлую установку. }
+    AlreadyInstalled := FileExists(ExpandConstant('{app}\{#MyAppExeName}'));
+    Exit;
+  end;
   if CurStep <> ssPostInstall then Exit;
+  if AlreadyInstalled then
+    SelfDelete := True;
   if not WizardIsTaskSelected('samp') then Exit;
   GtaDir := Trim(GtaPage.Values[0]);
   if SampInstallerPath = '' then begin
@@ -401,6 +411,24 @@ begin
   end;
 end;
 
+procedure DelDataKeepingConfig(const Dir: String);
+var
+  FindRec: TFindRec;
+begin
+  if not DirExists(Dir) then Exit;
+  if FindFirst(Dir + '\*', FindRec) then begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') and
+           (FindRec.Name <> 'config.json') then
+          DelTree(Dir + '\' + FindRec.Name, True, True, True);
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   ExePath: String;
@@ -414,8 +442,22 @@ begin
     if FileExists(ExePath) then
       Exec(ExePath, '--uninstall --from-uninstaller', '', SW_HIDE,
         ewWaitUntilTerminated, RC);
-    { Данные убираем и напрямую (идемпотентно, на случай отсутствия exe). }
-    DelTree(ExpandConstant('{app}\data'), True, True, True);
-    DelTree(ExpandConstant('{userappdata}\SampOptimLauncher'), True, True, True);
+    { Данные убираем, но config.json (избранные/импортированные серверы,
+      история, настройки) сохраняем — переживают переустановку. }
+    DelDataKeepingConfig(ExpandConstant('{app}\data'));
+    DelDataKeepingConfig(ExpandConstant('{userappdata}\SampOptimLauncher'));
   end;
+end;
+
+procedure DeinitializeSetup();
+var
+  RC: Integer;
+begin
+  { Обновление поверх установленного лаунчера: после завершения
+    установщик удаляет сам себя — ping даёт процессу освободить
+    файл, затем del его удаляет. Свежая установка — файл остаётся. }
+  if SelfDelete then
+    Exec(ExpandConstant('{cmd}'),
+      '/C ping -n 4 127.0.0.1 >nul & del /F /Q "' + ExpandConstant('{src}') + '"',
+      '', SW_HIDE, ewNoWait, RC);
 end;

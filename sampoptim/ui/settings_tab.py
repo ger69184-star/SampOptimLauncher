@@ -288,7 +288,7 @@ class SettingsTab:
     def _set_game_path(self, path: Path) -> None:
         s = self.app.store.settings
         s.game_dir = str(path)
-        self.app.store.save()
+        self.app.save_settings()
         self.load_from_settings()
         self.app.on_settings_saved()
 
@@ -332,7 +332,7 @@ class SettingsTab:
             s.rec_quality = int(self.rec_quality_var.get())
         except Exception:
             s.rec_quality = 90
-        self.app.store.save()
+        self.app.save_settings()
         self.status.configure(text="✓ Сохранено")
         self.app.set_status("Настройки сохранены")
         self._update_game_status()

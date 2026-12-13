@@ -14,7 +14,25 @@ from .paths import app_dir, data_dir, optimizer_config_path, optimizer_script_pa
 
 
 def remove_data_dir() -> None:
-    shutil.rmtree(data_dir(), ignore_errors=True)
+    """Удаляет данные лаунчера, но СОХРАНЯЕТ config.json.
+
+    В config.json — избранные/импортированные серверы, история и
+    настройки пользователя: при обновлении лаунчера (удаление старой
+    версии + установка новой) эти данные не должны теряться.
+    """
+    base = data_dir()
+    if not base.exists():
+        return
+    for child in base.iterdir():
+        if child.name == "config.json":
+            continue
+        try:
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink()
+        except OSError:
+            pass
 
 
 def remove_uninstall_entry() -> None:

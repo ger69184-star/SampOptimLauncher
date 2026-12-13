@@ -299,7 +299,7 @@ class OptimizeTab:
         opt = self._collect()
         settings = self.app.store.settings
         settings.optimize = opt
-        self.app.store.save()
+        self.app.save_settings()
         self._updating = True
         self.load_from_settings()
         self._updating = False

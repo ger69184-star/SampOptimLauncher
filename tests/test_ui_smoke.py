@@ -65,6 +65,13 @@ def _wait(app, timeout: float = 10.0) -> None:
     app.pump_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _server_alive_stub(monkeypatch) -> None:
+    """Тесты не ходят в сеть: по умолчанию сервер всегда «жив»."""
+    from sampoptim.app import LauncherApp
+    monkeypatch.setattr(LauncherApp, "_server_alive", lambda self, info: True)
+
+
 class TestBuild:
     def test_window_builds(self, env):
         app = env["app"]
@@ -932,3 +939,56 @@ def test_watcher_restart_resets_game_seen(env, monkeypatch):
     )
     app._start_watcher()
     assert app._game_seen is False
+
+
+def test_connect_dead_server_declined(env, monkeypatch):
+    """Мёртвый сервер + «Нет» → игра не запускается, причина в статусе."""
+    app = env["app"]
+    app.store.settings.game_dir = str(env["game_dir"])
+    from sampoptim.app import LauncherApp
+    monkeypatch.setattr(LauncherApp, "_server_alive", lambda self, info: False)
+    app.dialogs.yes_no_response = False
+    launched: list = []
+    monkeypatch.setattr("sampoptim.app.launch_game",
+                        lambda *a, **k: launched.append(a) or object())
+    app.connect_to_server(_server("9.9.9.9", "Dead"))
+    _wait(app)
+    assert any(t == "Сервер не отвечает" for t, _ in app.dialogs.asked), \
+        "диалог о мёртвом сервере не показан"
+    assert not launched, "игра не должна запускаться при отказе"
+
+
+def test_connect_dead_server_forced(env, monkeypatch):
+    """Ответ «Да» → запуск происходит, несмотря на мёртвый сервер."""
+    app = env["app"]
+    app.store.settings.game_dir = str(env["game_dir"])
+    from sampoptim.app import LauncherApp
+    monkeypatch.setattr(LauncherApp, "_server_alive", lambda self, info: False)
+    app.dialogs.yes_no_response = True
+    launched: list = []
+    monkeypatch.setattr("sampoptim.app.launch_game",
+                        lambda *a, **k: launched.append(a) or object())
+    monkeypatch.setattr(
+        "sampoptim.app.GameWatcher",
+        type("W", (), {
+            "__init__": lambda self, *a, **kw: None,
+            "start": lambda self: None,
+            "stop": lambda self: None,
+        }),
+    )
+    app.connect_to_server(_server("9.9.9.9", "DeadForced"))
+    _wait(app)
+    assert launched, "после подтверждения запуск должен произойти"
+
+
+def test_save_failure_is_reported(env, monkeypatch):
+    """Сбой записи настроек не теряется молча — показывается ошибка."""
+    app = env["app"]
+
+    def boom() -> None:
+        raise OSError("нет прав на запись")
+
+    monkeypatch.setattr(app.store, "save", boom)
+    assert app.save_settings() is False
+    assert app.dialogs.errors, "ошибка сохранения не показана"
+    assert "НЕ сохранены" in app.dialogs.errors[-1][1]

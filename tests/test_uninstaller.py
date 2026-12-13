@@ -62,3 +62,20 @@ class TestStartFullUninstallFlags:
         assert spawned  # механизм удаления запускался
         # posix: self-delete невозможен → понятная ошибка вместо тишины
         assert err is not None
+
+
+class TestRemoveDataDir:
+    def test_keeps_config_json(self, tmp_path: Path, monkeypatch):
+        """config.json (серверы, настройки) переживает удаление данных."""
+        monkeypatch.setattr(uninstaller, "data_dir", lambda: tmp_path)
+        (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+        (tmp_path / "instance.lock").write_text("1", encoding="utf-8")
+        cache = tmp_path / "cache"
+        cache.mkdir()
+        (cache / "servers.json").write_text("[]", encoding="utf-8")
+
+        uninstaller.remove_data_dir()
+
+        assert (tmp_path / "config.json").exists(), "config.json нельзя удалять"
+        assert not (tmp_path / "instance.lock").exists()
+        assert not cache.exists(), "кэш должен удаляться"

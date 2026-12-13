@@ -331,6 +331,25 @@ class LauncherApp:
     def show_info(self, title: str, message: str) -> None:
         self.dialogs.show_info(title, message)
 
+    def save_settings(self) -> bool:
+        """Сохранение настроек с видимой ошибкой.
+
+        Без этого сбой записи (нет прав на папку данных и т.п.) теряется
+        молча: изменение выглядит применённым, но после перезапуска
+        лаунчера исчезает — «серверы не сохранились».
+        """
+        try:
+            self.store.save()
+            return True
+        except Exception as exc:
+            self.show_error(
+                "Сохранение настроек",
+                f"Не удалось записать настройки:\n{exc}\n\n"
+                "Изменения НЕ сохранены — после перезапуска лаунчера "
+                "они потеряются. Проверьте доступ к папке данных лаунчера.",
+            )
+            return False
+
     def ask_directory(self, title: str) -> str | None:
         return self.dialogs.ask_directory(title)
 
@@ -417,10 +436,52 @@ class LauncherApp:
         settings = self.store.settings
         settings.history = _add_history(settings.history, info)
         settings.last_servers = _add_history(settings.last_servers, info, limit=20)
-        self.store.save()
+        self.save_settings()
         if self.servers_tab is not None:
             self.servers_tab.update_quick_links()
 
+        # Короткий UDP-запрос ДО запуска игры: если сервер мёртв, игрок
+        # уходит в бесконечные «The server didn't respond» — лучше спросить
+        # здесь, в лаунчере.
+        self.set_status(f"Проверяю сервер {info.hostname or info.address}…")
+
+        def probe() -> bool:
+            return self._server_alive(info)
+
+        def probe_done(alive: bool) -> None:
+            if not alive:
+                if not self.ask_yes_no(
+                    "Сервер не отвечает",
+                    f"{info.hostname or info.address}:{info.port} не ответил "
+                    "на запрос — возможно, сервер офлайн или недоступен "
+                    "из вашей сети.\n\nВсё равно запустить игру?",
+                ):
+                    self.set_status("Запуск отменён — сервер не отвечает")
+                    return
+            self._launch_connect(info, password)
+
+        self.runner.submit(
+            probe, on_done=probe_done,
+            on_error=lambda _e: self._launch_connect(info, password),
+            name="probe",
+        )
+
+    def _server_alive(self, info: ServerInfo) -> bool:
+        """Быстрый UDP-запрос SA-MP: отвечает ли сервер прямо сейчас."""
+        from .query import SampQuerier
+        try:
+            SampQuerier(timeout=2.0).ping(info.ip, info.port)
+            return True
+        except Exception:
+            return False
+
+    def _launch_connect(self, info: ServerInfo, password: str | None) -> None:
+        """Запуск игры на сервер (после проверки, что сервер отвечает)."""
+        game_dir = self.game_dir()
+        if game_dir is None:
+            self.set_status("Путь к игре не задан")
+            return
+        settings = self.store.settings
         # Окно НЕ скрываем заранее: прячем только когда игра реально
         # появилась — иначе при неудачном запуске пользователь видит
         # «проваленный» исчезнувший лаунчер без каких-либо объяснений.

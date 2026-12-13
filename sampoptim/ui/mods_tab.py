@@ -65,6 +65,8 @@ class ModsTab:
                    command=self.install_selected_component).pack(side="left")
         ttk.Button(comp_btns, text="Удалить",
                    command=self.uninstall_selected_component).pack(side="left", padx=6)
+        ttk.Button(comp_btns, text="Отмена",
+                   command=self.cancel_download).pack(side="left", padx=6)
 
         # Правая колонка — найденные моды.
         right = ttk.Labelframe(body, text="Найденные моды")

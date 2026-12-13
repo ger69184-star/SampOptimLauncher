@@ -438,11 +438,11 @@ class ServersTab:
         settings = self.app.store.settings
         if srv.is_favorite(settings.favorites, info.key):
             settings.favorites = srv.remove_favorite(settings.favorites, info.key)
-            self.app.store.save()
+            self.app.save_settings()
             self.app.set_status("Убрано из избранного")
         else:
             settings.favorites = srv.add_favorite(settings.favorites, info)
-            self.app.store.save()
+            self.app.save_settings()
             self.app.set_status("Добавлено в избранное ★")
         self.apply_filters()
 
@@ -453,7 +453,7 @@ class ServersTab:
             return
         settings = self.app.store.settings
         settings.favorites = srv.remove_favorite(settings.favorites, info.key)
-        self.app.store.save()
+        self.app.save_settings()
         self.apply_filters()
         self.app.set_status("Удалено из избранного")
 
@@ -477,7 +477,7 @@ class ServersTab:
         def done(queried: ServerInfo) -> None:
             settings = self.app.store.settings
             settings.favorites = srv.add_favorite(settings.favorites, queried)
-            self.app.store.save()
+            self.app.save_settings()
             if self.src_var.get() != "favorites":
                 self.src_var.set("favorites")
                 self.source_mode = "favorites"
@@ -488,7 +488,7 @@ class ServersTab:
             # Сервер не ответил — всё равно добавляем (офлайн).
             settings = self.app.store.settings
             settings.favorites = srv.add_favorite(settings.favorites, info)
-            self.app.store.save()
+            self.app.save_settings()
             self.src_var.set("favorites")
             self.source_mode = "favorites"
             self.apply_filters()
@@ -548,7 +548,7 @@ class ServersTab:
         if added_new == 0 and not bad:
             self.app.set_status("Импорт: пустой список")
             return
-        self.app.store.save()
+        self.app.save_settings()
         self.src_var.set("favorites")
         self.source_mode = "favorites"
         self.apply_filters()
@@ -575,7 +575,7 @@ class ServersTab:
             if len(settings.favorites) != before:
                 added += 1
         if added:
-            self.app.store.save()
+            self.app.save_settings()
         self.repopulate()
         if added:
             self.app.set_status(f"В избранное добавлено: {added}")
